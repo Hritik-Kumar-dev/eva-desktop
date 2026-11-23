@@ -1,0 +1,15 @@
+{
+  "name": "@eva/api",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun run src/server.ts",
+    "dev": "bun --watch src/server.ts"
+  },
+  "dependencies": {
+    "@eva/github": "workspace:*",
+    "@eva/shared": "workspace:*",
+    "pg": "^8.13.1"
+  }
+}

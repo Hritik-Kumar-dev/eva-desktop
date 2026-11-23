@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "noEmit": true,
+    "types": ["bun"],
+    "baseUrl": ".",
+    "paths": {
+      "@eva/shared": ["packages/shared/src/index.ts"],
+      "@eva/permissions": ["packages/permissions/src/index.ts"],
+      "@eva/providers": ["packages/providers/src/index.ts"],
+      "@eva/runtime": ["packages/runtime/src/index.ts"],
+      "@eva/tools": ["packages/tools/src/index.ts"],
+      "@eva/agent": ["packages/agent/src/index.ts"],
+      "@eva/github": ["packages/github/src/index.ts"],
+      "@eva/database": ["packages/database/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/**/*.ts",
+    "apps/cli/**/*.ts",
+    "services/**/*.ts",
+    "scripts/**/*.ts"
+  ],
+  "exclude": ["node_modules", "**/dist", "apps/desktop"]
+}

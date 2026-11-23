@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen
+apps/desktop/src-tauri/binaries
+apps/desktop/dist
+.git
+.env
+.env.*
+*.pem
+*.key
+dist
+**/dist
+coverage
+*.log

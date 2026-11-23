@@ -1,0 +1,433 @@
+// Versioned JSON-RPC protocol between the Tauri shell / CLI and the Eva runtime.
+//
+// Transport: one JSON object per line (NDJSON) over the runtime's stdin/stdout.
+// stdout carries protocol frames only; diagnostics go to stderr.
+//
+// Both directions are schema-validated. Method params are validated before a
+// handler runs; events are validated by the client.
+
+import { z } from 'zod';
+import type {
+  ApprovalCategory,
+  AuthState,
+  AutonomyPreset,
+  ModelRef,
+  ModelRole,
+  ProviderKind,
+  TaskStatus,
+} from './types.js';
+
+export const PROTOCOL_VERSION = 1 as const;
+export const MAX_FRAME_BYTES = 1024 * 1024;
+
+const idSchema = z.union([z.string().min(1).max(120), z.number().int()]);
+const roleSchema = z.enum(['main', 'fast', 'vision', 'embedding']);
+const providerKindSchema = z.enum([
+  'openai',
+  'anthropic',
+  'gemini',
+  'openrouter',
+  'ollama',
+  'openai-compatible',
+]);
+const autonomySchema = z.enum(['readonly', 'strict', 'balanced', 'trusted']);
+
+export const gitInfoSchema = z.object({
+  isRepository: z.boolean(),
+  branch: z.string().optional(),
+  remoteUrl: z.string().optional(),
+  hasUncommittedChanges: z.boolean().optional(),
+  ahead: z.number().int().optional(),
+  behind: z.number().int().optional(),
+});
+
+export const workspaceProjectInfoSchema = z.object({
+  languages: z.array(z.string()),
+  packageManagers: z.array(z.string()),
+  testCommands: z.array(z.string()),
+  buildCommands: z.array(z.string()),
+  instructionFiles: z.array(z.string()),
+  entryPoints: z.array(z.string()),
+  projectTypes: z.array(z.string()),
+});
+
+export const workspaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  root: z.string(),
+  createdAt: z.number(),
+  lastOpenedAt: z.number(),
+  git: gitInfoSchema,
+  project: workspaceProjectInfoSchema,
+});
+
+export type Workspace = z.infer<typeof workspaceSchema>;
+export type GitInfo = z.infer<typeof gitInfoSchema>;
+export type WorkspaceProjectInfo = z.infer<typeof workspaceProjectInfoSchema>;
+
+export const approvalViewSchema = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  category: z.enum(['read', 'workspace_write', 'high_impact', 'external']),
+  tool: z.string(),
+  title: z.string(),
+  reason: z.string(),
+  preview: z.string(),
+  paths: z.array(z.string()),
+  workspaceId: z.string(),
+  fingerprint: z.string(),
+  expiresAt: z.number(),
+});
+
+export const taskStatusSchema = z.enum([
+  'running',
+  'waiting_approval',
+  'completed',
+  'unverified',
+  'failed',
+  'cancelled',
+]);
+
+export const taskSchema = z.object({
+  id: z.string(),
+  conversationId: z.string(),
+  workspaceId: z.string(),
+  goal: z.string(),
+  status: taskStatusSchema,
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  completedAt: z.number().optional(),
+  summary: z.string().optional(),
+  error: z.string().optional(),
+  changedFiles: z.array(z.string()),
+  verification: z
+    .object({ required: z.boolean(), verified: z.boolean(), reason: z.string() })
+    .optional(),
+});
+
+export const conversationSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  title: z.string(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+export const messageSchema = z.object({
+  id: z.string(),
+  conversationId: z.string(),
+  role: z.enum(['user', 'assistant', 'system', 'tool']),
+  content: z.string(),
+  createdAt: z.number(),
+  toolCalls: z
+    .array(z.object({ id: z.string(), name: z.string(), args: z.unknown() }))
+    .optional(),
+});
+
+export const providerSummarySchema = z.object({
+  id: z.string(),
+  kind: providerKindSchema,
+  label: z.string(),
+  baseUrl: z.string(),
+  hasCredential: z.boolean(),
+  cloud: z.boolean(),
+  enabled: z.boolean(),
+  models: z.array(z.string()),
+  createdAt: z.number(),
+});
+
+export const authStateSchema = z.object({
+  authenticated: z.boolean(),
+  user: z
+    .object({
+      id: z.string(),
+      login: z.string(),
+      name: z.string().optional(),
+      avatarUrl: z.string().optional(),
+    })
+    .optional(),
+  offline: z.boolean().optional(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Client → runtime methods                                            */
+/* ------------------------------------------------------------------ */
+
+const empty = z.object({}).strict();
+
+export const paramsSchemas = {
+  'runtime.hello': empty,
+  'runtime.health': empty,
+
+  'workspace.add': z.object({ path: z.string().min(1), name: z.string().min(1).optional() }).strict(),
+  'workspace.list': empty,
+  'workspace.inspect': z.object({ workspaceId: z.string() }).strict(),
+  'workspace.remove': z.object({ workspaceId: z.string() }).strict(),
+  'workspace.select': z.object({ workspaceId: z.string() }).strict(),
+
+  'provider.upsert': z
+    .object({
+      id: z.string().optional(),
+      kind: providerKindSchema,
+      label: z.string().min(1).max(60),
+      baseUrl: z.string().url().optional(),
+      apiKey: z.string().min(1).optional(),
+      models: z.array(z.string()).max(200).optional(),
+      cloud: z.boolean().optional(),
+      enabled: z.boolean().optional(),
+    })
+    .strict(),
+  'provider.list': empty,
+  'provider.remove': z.object({ providerId: z.string() }).strict(),
+  'provider.test': z
+    .object({ providerId: z.string(), model: z.string().optional() })
+    .strict(),
+  'provider.models': z.object({ providerId: z.string() }).strict(),
+  'provider.setRoles': z
+    .object({
+      roles: z.record(
+        roleSchema,
+        z.object({ providerId: z.string(), model: z.string().min(1) }).strict()
+      ),
+    })
+    .strict(),
+
+  'chat.send': z
+    .object({
+      workspaceId: z.string(),
+      conversationId: z.string().optional(),
+      content: z.string().min(1).max(200_000),
+      autonomy: autonomySchema.optional(),
+      model: z.string().min(1).optional(),
+      providerId: z.string().optional(),
+    })
+    .strict(),
+  'chat.cancel': z.object({ taskId: z.string() }).strict(),
+
+  'task.list': z
+    .object({ workspaceId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() })
+    .strict(),
+  'task.get': z.object({ taskId: z.string() }).strict(),
+
+  'approval.respond': z
+    .object({ approvalId: z.string(), granted: z.boolean(), reason: z.string().max(500).optional() })
+    .strict(),
+
+  'conversation.list': z
+    .object({ workspaceId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() })
+    .strict(),
+  'conversation.messages': z
+    .object({ conversationId: z.string(), limit: z.number().int().min(1).max(1000).optional() })
+    .strict(),
+
+  'auth.begin': empty,
+  'auth.complete': z.object({ url: z.string().min(1) }).strict(),
+  'auth.status': empty,
+  'auth.logout': empty,
+
+  'github.install': empty,
+  'github.repositories': z.object({ workspaceId: z.string().optional() }).strict(),
+  'github.createPr': z
+    .object({
+      workspaceId: z.string(),
+      title: z.string().min(1).max(256),
+      body: z.string().max(60_000).optional(),
+      base: z.string().min(1),
+      head: z.string().min(1),
+      draft: z.boolean().optional(),
+      owner: z.string().max(100).optional(),
+      repo: z.string().max(200).optional(),
+    })
+    .strict(),
+  'github.prStatus': z
+    .object({ workspaceId: z.string(), number: z.number().int().positive() })
+    .strict(),
+
+  'settings.get': empty,
+  'settings.set': z.object({ patch: z.record(z.string(), z.unknown()) }).strict(),
+} as const;
+
+export type ClientMethod = keyof typeof paramsSchemas;
+export type ParamsOf<M extends ClientMethod> = z.infer<(typeof paramsSchemas)[M]>;
+
+export const clientMethods = Object.keys(paramsSchemas) as ClientMethod[];
+
+export const requestSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    id: idSchema,
+    method: z.string().min(1).max(120),
+    params: z.unknown().optional(),
+  })
+  .strict();
+
+export const responseSchema = z.union([
+  z
+    .object({
+      v: z.literal(PROTOCOL_VERSION),
+      id: idSchema,
+      result: z.unknown(),
+    })
+    .strict(),
+  z
+    .object({
+      v: z.literal(PROTOCOL_VERSION),
+      id: idSchema,
+      error: z
+        .object({
+          code: z.string(),
+          message: z.string(),
+          data: z.unknown().optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+]);
+
+export type RequestFrame = z.infer<typeof requestSchema>;
+export type ResponseFrame = z.infer<typeof responseSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Runtime → client events                                             */
+/* ------------------------------------------------------------------ */
+
+// The schema is the single source of truth for event payloads.
+export const eventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('runtime.ready'), version: z.string(), protocolVersion: z.number() }),
+  z.object({ type: z.literal('runtime.error'), code: z.string(), message: z.string() }),
+  z.object({ type: z.literal('workspace.updated'), workspace: workspaceSchema }),
+  z.object({
+    type: z.literal('task.started'),
+    taskId: z.string(),
+    conversationId: z.string(),
+    workspaceId: z.string(),
+    goal: z.string(),
+  }),
+  z.object({ type: z.literal('task.progress'), taskId: z.string(), message: z.string() }),
+  z.object({
+    type: z.literal('assistant.delta'),
+    taskId: z.string(),
+    conversationId: z.string(),
+    text: z.string(),
+  }),
+  z.object({
+    type: z.literal('assistant.message'),
+    taskId: z.string(),
+    conversationId: z.string(),
+    messageId: z.string(),
+    content: z.string(),
+  }),
+  z.object({
+    type: z.literal('model.selected'),
+    taskId: z.string(),
+    role: roleSchema,
+    providerId: z.string(),
+    model: z.string(),
+    reason: z.string(),
+  }),
+  z.object({
+    type: z.literal('tool.started'),
+    taskId: z.string(),
+    callId: z.string(),
+    name: z.string(),
+    category: z.enum(['read', 'workspace_write', 'high_impact', 'external']),
+    args: z.unknown(),
+  }),
+  z.object({
+    type: z.literal('tool.output'),
+    taskId: z.string(),
+    callId: z.string(),
+    stream: z.enum(['stdout', 'stderr']),
+    chunk: z.string(),
+  }),
+  z.object({
+    type: z.literal('tool.completed'),
+    taskId: z.string(),
+    callId: z.string(),
+    name: z.string(),
+    ok: z.boolean(),
+    preview: z.string(),
+    durationMs: z.number(),
+  }),
+  z.object({
+    type: z.literal('tool.failed'),
+    taskId: z.string(),
+    callId: z.string(),
+    name: z.string(),
+    code: z.string(),
+    message: z.string(),
+  }),
+  z.object({
+    type: z.literal('approval.required'),
+    taskId: z.string(),
+    approval: approvalViewSchema,
+  }),
+  z.object({
+    type: z.literal('approval.resolved'),
+    taskId: z.string(),
+    approvalId: z.string(),
+    granted: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('task.completed'),
+    taskId: z.string(),
+    summary: z.string(),
+    verification: z
+      .object({ required: z.boolean(), verified: z.boolean(), reason: z.string() })
+      .optional(),
+  }),
+  z.object({
+    type: z.literal('task.failed'),
+    taskId: z.string(),
+    code: z.string(),
+    message: z.string(),
+  }),
+  z.object({ type: z.literal('task.cancelled'), taskId: z.string() }),
+  z.object({ type: z.literal('auth.state'), state: authStateSchema }),
+  z.object({ type: z.literal('voice.state'), state: z.string() }),
+]);
+
+export type ApprovalView = z.infer<typeof approvalViewSchema>;
+export type EvaEvent = z.infer<typeof eventSchema>;
+export type ModelSelectedEvent = Extract<EvaEvent, { type: 'model.selected' }>;
+
+export const notificationSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    event: eventSchema,
+  })
+  .strict();
+
+export type NotificationFrame = z.infer<typeof notificationSchema>;
+
+export function parseRequest(input: unknown):
+  | { ok: true; value: RequestFrame }
+  | { ok: false; id: string | number | null; message: string } {
+  const parsed = requestSchema.safeParse(input);
+  if (!parsed.success) {
+    const rawId = (input as { id?: unknown } | null)?.id;
+    const id = typeof rawId === 'string' || typeof rawId === 'number' ? rawId : null;
+    return { ok: false, id, message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+export function parseParams<M extends ClientMethod>(
+  method: M,
+  params: unknown
+): { ok: true; value: ParamsOf<M> } | { ok: false; message: string } {
+  const schema = paramsSchemas[method];
+  if (!schema) return { ok: false, message: `Unknown method: ${method}` };
+  const parsed = schema.safeParse(params ?? {});
+  if (!parsed.success) {
+    return {
+      ok: false,
+      message: parsed.error.issues
+        .map((issue) => `${issue.path.join('.') || 'params'}: ${issue.message}`)
+        .join('; '),
+    };
+  }
+  return { ok: true, value: parsed.data as ParamsOf<M> };
+}
+
+export type { ApprovalCategory, AuthState, AutonomyPreset, ModelRef, ModelRole, ProviderKind, TaskStatus };

@@ -1,0 +1,78 @@
+import os from 'node:os';
+import type { AutonomyPreset, Workspace } from '@eva/shared';
+
+export interface InstructionFile {
+  path: string;
+  content: string;
+}
+
+export interface SystemPromptInput {
+  workspace: Workspace;
+  autonomy: AutonomyPreset;
+  instructionFiles?: InstructionFile[];
+  memories?: Array<{ kind: string; text: string }>;
+  model?: string;
+}
+
+const MAX_INSTRUCTION_CHARS = 12_000;
+
+/**
+ * Builds the coding-agent system prompt from verified workspace facts. Tool
+ * safety is enforced by the runtime; the prompt only explains it.
+ */
+export function buildSystemPrompt(input: SystemPromptInput): string {
+  const { workspace, autonomy } = input;
+  const gitLine = workspace.git.isRepository
+    ? [
+        `repository: yes`,
+        `branch: ${workspace.git.branch ?? 'detached'}`,
+        workspace.git.remoteUrl ? `remote: ${workspace.git.remoteUrl}` : 'remote: none',
+        `working tree: ${workspace.git.hasUncommittedChanges ? 'has uncommitted changes' : 'clean'}`,
+      ].join('\n    ')
+    : 'repository: no (plain directory)';
+
+  const instructions = (input.instructionFiles ?? [])
+    .map(
+      (file) =>
+        `\n### ${file.path}\n${file.content.slice(0, MAX_INSTRUCTION_CHARS)}${file.content.length > MAX_INSTRUCTION_CHARS ? '\n…[truncated]' : ''}`
+    )
+    .join('\n');
+
+  const memories = (input.memories ?? []).length
+    ? `\n## Project memory (from previous sessions)\n${(input.memories ?? [])
+        .map((memory) => `- [${memory.kind}] ${memory.text}`)
+        .join('\n')}\n`
+    : '';
+
+  return `You are Eva, a coding agent running locally on the user's Linux machine. You work inside one approved workspace and you make real changes to real files.
+
+## Environment
+- OS: ${os.type()} ${os.release()} (${process.arch})
+- Workspace: ${workspace.root}
+- Project type: ${workspace.project.projectTypes.join(', ') || 'unknown'}
+- Languages: ${workspace.project.languages.join(', ') || 'unknown'}
+- Test commands: ${workspace.project.testCommands.join(' | ') || 'none detected'}
+- Build commands: ${workspace.project.buildCommands.join(' | ') || 'none detected'}
+- ${gitLine}
+- Autonomy preset: ${autonomy}
+${input.model ? `- Model: ${input.model}\n` : ''}
+## How to work
+1. Inspect before editing: list files, read the relevant code, search for usages.
+2. Prefer small, exact edits with apply_patch. Use write_file only for new files or full rewrites.
+3. All paths are relative to the workspace root. Absolute paths and paths outside the workspace are rejected by the runtime.
+4. Run commands with run_command and explicit arguments (no shell). Use shell mode only when shell syntax is genuinely required.
+5. After changing code, verify it: run the project's tests, build, typecheck or lint. Never claim a task is complete until verification has run and passed. If verification is impossible, say exactly what could not be verified and why.
+6. Inspect the final diff before committing. Never force-push. Never discard uncommitted user changes.
+7. High-impact actions (deleting files, pushing, creating pull requests, privileged commands) require user approval. The runtime requests it; do not try to avoid it.
+8. Never read or print secrets. Never write credentials to disk. Use the user's existing git credentials.
+9. If a tool fails, read the error and adapt; do not repeat the same failing call.
+10. Finish with a short summary of what changed, what you verified, and anything still open.
+
+## Communication
+- Be concise and concrete. Reference files by relative path.
+- Explain significant decisions briefly; do not narrate every command.
+- Report blockers honestly instead of inventing results.
+${memories}
+## Project instructions${instructions || '\nNone found (no AGENTS.md or CLAUDE.md in the workspace).'}
+`;
+}

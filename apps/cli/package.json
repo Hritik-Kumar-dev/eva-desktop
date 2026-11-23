@@ -1,0 +1,16 @@
+{
+  "name": "@eva/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "eva": "./src/main.ts"
+  },
+  "scripts": {
+    "start": "bun run src/main.ts"
+  },
+  "dependencies": {
+    "@eva/shared": "workspace:*",
+    "@eva/runtime": "workspace:*"
+  }
+}

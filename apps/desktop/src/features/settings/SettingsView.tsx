@@ -1,0 +1,223 @@
+import React, { useState } from 'react';
+import type { AutonomyPreset } from '@eva/shared';
+import { useApp } from '../../store.js';
+import { Field, Pill } from '../../components.js';
+import { ProviderForm } from './ProviderForm.js';
+
+export function SettingsView(): JSX.Element {
+  const {
+    state,
+    beginAuth,
+    logout,
+    testProvider,
+    discoverModels,
+    refreshProviders,
+    removeProvider,
+    setRoles,
+    updateSettings,
+  } = useApp();
+  const [testResult, setTestResult] = useState<Record<string, string>>({});
+  const [apiUrl, setApiUrl] = useState(state.settings?.apiBaseUrl ?? '');
+  const [roleDraft, setRoleDraft] = useState<Record<string, string>>({
+    main: state.settings?.roles.main ? `${state.settings.roles.main.providerId}::${state.settings.roles.main.model}` : '',
+    fast: state.settings?.roles.fast ? `${state.settings.roles.fast.providerId}::${state.settings.roles.fast.model}` : '',
+    vision: state.settings?.roles.vision ? `${state.settings.roles.vision.providerId}::${state.settings.roles.vision.model}` : '',
+  });
+
+  const options = state.providers.flatMap((provider) =>
+    provider.models.map((model) => ({ value: `${provider.id}::${model}`, label: `${provider.label} · ${model}` }))
+  );
+
+  const saveRoles = async () => {
+    const roles: Record<string, { providerId: string; model: string }> = {};
+    for (const [role, value] of Object.entries(roleDraft)) {
+      if (!value) continue;
+      const [providerId, model] = value.split('::');
+      if (providerId && model) roles[role] = { providerId, model };
+    }
+    await setRoles(roles);
+  };
+
+  return (
+    <div className="page">
+      <h2 className="page-title">Settings</h2>
+      <p className="page-sub">Everything here is local. Credentials live in the Linux keyring.</p>
+
+      <div className="card">
+        <div className="card-title">Account</div>
+        {state.auth.authenticated ? (
+          <div className="row">
+            <div className="grow muted">
+              Signed in as <strong>{state.auth.user?.login}</strong>
+              {state.auth.offline ? ' (offline cached session)' : ''}
+            </div>
+            <button onClick={() => void logout()}>Sign out</button>
+          </div>
+        ) : (
+          <div className="row">
+            <div className="grow muted">GitHub sign-in is required to use Eva Desktop.</div>
+            <button className="primary" onClick={() => void beginAuth()} disabled={state.authBusy}>
+              {state.authBusy ? 'Waiting…' : 'Continue with GitHub'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-title">AI providers</div>
+        {state.providers.length === 0 ? (
+          <div className="hint" style={{ marginBottom: 12 }}>
+            No providers configured. Add a local Ollama instance or bring an API key.
+          </div>
+        ) : (
+          <div className="col" style={{ marginBottom: 14 }}>
+            {state.providers.map((provider) => (
+              <div key={provider.id} className="row wrap" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+                <div className="grow stack">
+                  <div className="row">
+                    <strong>{provider.label}</strong>
+                    <Pill>{provider.kind}</Pill>
+                    <Pill tone={provider.cloud ? 'warn' : 'ok'}>{provider.cloud ? 'cloud' : 'local'}</Pill>
+                    <Pill tone={provider.hasCredential ? 'ok' : provider.cloud ? 'warn' : 'default'}>
+                      {provider.hasCredential ? 'key stored' : provider.cloud ? 'no key' : 'no key needed'}
+                    </Pill>
+                  </div>
+                  <div className="mono faint" style={{ fontSize: 10.5 }}>{provider.baseUrl}</div>
+                  <div className="hint">{provider.models.length} model(s): {provider.models.slice(0, 6).join(', ') || 'none discovered'}</div>
+                  {testResult[provider.id] ? <div className="hint">{testResult[provider.id]}</div> : null}
+                </div>
+                <div className="row wrap">
+                  <button
+                    onClick={async () => {
+                      const result = await testProvider(provider.id);
+                      setTestResult((current) => ({ ...current, [provider.id]: result.message }));
+                    }}
+                  >
+                    Test
+                  </button>
+                  <button
+                    onClick={async () => {
+                      try {
+                        const models = await discoverModels(provider.id);
+                        setTestResult((current) => ({
+                          ...current,
+                          [provider.id]: `Discovered ${models.length} model(s).`,
+                        }));
+                      } catch (error) {
+                        setTestResult((current) => ({
+                          ...current,
+                          [provider.id]: error instanceof Error ? error.message : String(error),
+                        }));
+                      }
+                    }}
+                  >
+                    Models
+                  </button>
+                  <button
+                    className="danger"
+                    onClick={async () => {
+                      await removeProvider(provider.id);
+                      await refreshProviders();
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <details>
+          <summary className="label" style={{ cursor: 'pointer' }}>Add a provider</summary>
+          <div style={{ marginTop: 12 }}>
+            <ProviderForm />
+          </div>
+        </details>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Model roles</div>
+        <p className="hint" style={{ marginTop: 0 }}>
+          Routing is deterministic and shown in Chat. Requests are never sent to a cloud provider when cloud access
+          is disabled below.
+        </p>
+        <div className="col">
+          {(['main', 'fast', 'vision'] as const).map((role) => (
+            <Field
+              key={role}
+              label={role === 'main' ? 'Main / coding' : role === 'fast' ? 'Fast (optional)' : 'Vision (optional)'}
+            >
+              <select
+                value={roleDraft[role] ?? ''}
+                onChange={(event) => setRoleDraft({ ...roleDraft, [role]: event.target.value })}
+              >
+                <option value="">Not configured</option>
+                {options.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ))}
+          <div className="row">
+            <button className="primary" onClick={() => void saveRoles()}>
+              Save roles
+            </button>
+            <span className="hint">A single model may serve every role.</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Autonomy and privacy</div>
+        <div className="col">
+          <Field label="Autonomy preset" hint="Reads are always automatic. High-impact actions always require approval.">
+            <select
+              value={state.settings?.autonomy ?? 'balanced'}
+              onChange={(event) =>
+                void updateSettings({ autonomy: event.target.value as AutonomyPreset })
+              }
+            >
+              <option value="readonly">Read-only — no changes</option>
+              <option value="strict">Strict — approve every change</option>
+              <option value="balanced">Balanced — approve high-impact actions</option>
+              <option value="trusted">Trusted — fewer prompts (force-push still asks)</option>
+            </select>
+          </Field>
+
+          <label className="row" style={{ cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              style={{ width: 'auto' }}
+              checked={state.settings?.allowCloud ?? true}
+              onChange={(event) => void updateSettings({ allowCloud: event.target.checked })}
+            />
+            <span>Allow cloud model providers</span>
+          </label>
+
+          <Field
+            label="Eva API endpoint"
+            hint="Point this at your own self-hosted backend. Account and GitHub features use it; coding never does."
+          >
+            <div className="row">
+              <input value={apiUrl} onChange={(event) => setApiUrl(event.target.value)} spellCheck={false} />
+              <button
+                onClick={() => void updateSettings({ apiBaseUrl: apiUrl.trim() })}
+                disabled={!apiUrl.trim() || apiUrl.trim() === state.settings?.apiBaseUrl}
+              >
+                Save
+              </button>
+            </div>
+          </Field>
+
+          <div className="hint">
+            Local data lives in <code className="inline">{state.runtime?.dataDir ?? '~/.local/share/eva-desktop'}</code>.
+            Source code, conversations and AI keys are never sent to the Eva API. Provider requests go directly from
+            this machine to the provider you configured.
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

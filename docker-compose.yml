@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: eva
+      POSTGRES_PASSWORD: eva
+      POSTGRES_DB: eva
+    volumes:
+      - eva-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eva -d eva"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://eva:eva@db:5432/eva
+      PORT: 8787
+      EVA_PUBLIC_URL: ${EVA_PUBLIC_URL:-http://localhost:8787}
+    ports:
+      - "8787:8787"
+    restart: unless-stopped
+
+volumes:
+  eva-db:

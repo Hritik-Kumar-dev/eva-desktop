@@ -1,0 +1,19 @@
+{
+  "name": "@eva/runtime",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@eva/shared": "workspace:*",
+    "@eva/permissions": "workspace:*",
+    "@eva/providers": "workspace:*",
+    "@eva/tools": "workspace:*",
+    "@eva/agent": "workspace:*",
+    "@eva/github": "workspace:*",
+    "@eva/database": "workspace:*",
+    "zod": "^3.23.8"
+  }
+}
