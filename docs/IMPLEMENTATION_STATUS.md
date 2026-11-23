@@ -15,9 +15,12 @@ This file records what is implemented and **actually verified**, and what is not
 | Compiled runtime sidecar | `bun run runtime:build` then NDJSON smoke test | starts, emits `runtime.ready`, answers `runtime.health`, `provider.list`, `workspace.list` |
 | Local model end-to-end | `bun run scripts/smoke-local-model.ts lfm2.5:latest` | passed: used `list_files` + `read_file`, answered "Demo Project" from the repo |
 | Desktop GUI smoke test | launched under Xvfb/X11 with Vite and the compiled sidecar | window renders; onboarding Welcome → Auth works; IPC established; sidecar kill/restart recovered twice |
-| Tauri bundle | — | **not built**; `cargo check` only |
-| Live GitHub OAuth / App | — | **not run**; no real client credentials/private key configured |
-| PostgreSQL store | — | **not run**; no PostgreSQL server available here (route tests use the in-memory store) |
+| Tauri shell link | `cargo build` in `apps/desktop/src-tauri` | debug binary links and runs; **no release bundle built** |
+| Live GitHub OAuth | fresh App via manifest, browser authorization, PKCE exchange | **pass**: session + refresh issued for `Hritik-Kumar-dev`; `/v1/me` 200 |
+| Live GitHub App | install through `/v1/github/install`, setup binding | **pass**: installation bound, 75 repositories visible |
+| Live pull request | pushed branch + `POST /v1/github/pulls` | **pass**: PR #1 created, status `open`, `mergeable: true` |
+| PostgreSQL store | `postgres:16-alpine` container, API migrations | **pass**: migrations and all live routes used PostgreSQL |
+| Deep-link forwarding | second process launched with a fake `eva://` URL | **pass**: exited in 47 ms; first instance processed the URL and rejected the unknown state |
 | Linux keyring | — | **not run**; `secret-tool` is unavailable here. Runtime logs a warning and continues without persistent secrets |
 
 ## Desktop smoke test (2026-11-24)
@@ -37,16 +40,35 @@ Found and fixed during this test:
 - “Skip setup” bypassed nothing (auth is mandatory) and acted as a dead control; removed.
 - GitHub sign-in could wait forever if the browser did not open or the user aborted. Added **Cancel sign-in**, a browser-open timeout, and a runtime-restart resync (re-bootstrap, clear busy/streaming).
 
+## Live GitHub verification (2026-11-24)
+
+A fresh GitHub App (`eva-desktop-hritik`, ID 5893297) was created through GitHub's App manifest flow, with contents/PR write and checks read permissions, OAuth callback and setup URLs pointing at the local API. Credentials were written to the gitignored `eva-desktop/.env` (mode 600) and `~/.config/eva/github-app.pem` (mode 600); none were committed.
+
+Flow actually exercised:
+
+1. OAuth start → GitHub authorize → API callback (PKCE S256, single-use code) → `/v1/auth/exchange` → `/v1/me`.
+2. `GET /v1/github/install` → GitHub install → `/v1/github/setup` bound the installation to the account.
+3. `GET /v1/github/repositories` returned the installation's repositories.
+4. Local branch `eva/live-pr-check` with one doc commit, pushed to GitHub.
+5. `POST /v1/github/pulls` created [PR #1](https://github.com/Hritik-Kumar-dev/eva-desktop/pull/1); `GET /v1/github/pulls/.../1` returned `open`, `mergeable: true`, 0 checks.
+
+The OAuth return used a local capture endpoint for this test because the desktop deep-link handler is only registered by a packaged install. Desktop deep-link forwarding itself was verified separately by launching a second process with a fake callback URL; the running app received it through `tauri-plugin-single-instance` and reported the expected unknown-state error.
+
+Found and fixed during this test:
+
+- Linux deep links would have launched a second app process and never reached the running window. Added `tauri-plugin-single-instance` with the `deep-link` feature, registered first.
+- The API docs claimed an in-memory server mode; the server actually requires `DATABASE_URL`. Docs, `.env.example` and Compose now state the real requirement and expose the database port for host runs.
+
 ## Phases
 
 | Phase | State | Notes |
 | --- | --- | --- |
 | 0 — Audit | Done | `PROJECT_AUDIT.md`, `ARCHITECTURE.md`, `MIGRATION_PLAN.md`, `SECURITY_MODEL.md` |
 | 1 — Eva Core | Done | shared protocol, permissions, providers, tools, agent loop, database, GitHub App client, runtime, CLI |
-| 2 — Desktop foundation | Implemented, compiled, not launched | Tauri 2 shell + React UI + supervised sidecar + IPC + streaming + health/restart |
-| 3 — Auth and onboarding | Implemented, tests pass; live blocked | OAuth PKCE + accounts + devices + sessions; 8-step onboarding UI |
+| 2 — Desktop foundation | Implemented and smoke-tested | Tauri 2 shell + React UI + supervised sidecar + IPC + streaming + health/restart |
+| 3 — Auth and onboarding | Live OAuth verified; UI partially exercised | OAuth PKCE + accounts + devices + sessions; 8-step onboarding UI |
 | 4 — Coding agent | Done locally | workspace containment, fs/search/patch/command tools, approvals, tests |
-| 5 — GitHub workflow | Implemented; live blocked | local git tools with push verification, PR create/status, checks, webhooks |
+| 5 — GitHub workflow | Live PR verified | local git tools with push verification, PR create/status, checks; webhooks implemented but not exercised |
 | 6 — Voice | Not started | architecture leaves room; no audio code yet |
 | 7 — Desktop perception | Not started | no screen capture/AT-SPI/OCR code yet |
 | 8 — Packaging | Configured, not built | icon set, deb/appimage config, sidecar build script, docs |
@@ -81,16 +103,16 @@ GitHub App JWT (RS256), installation-token cache, installation/repository/PR/che
 `eva chat`, `eva inspect`, `eva doctor` over the same core. `inspect --json` verified. The legacy CLI in `../eva-agent` was not modified.
 
 ### `apps/desktop`
-Tauri 2 shell: sidecar supervisor (spawn, NDJSON routing, 180 s RPC timeout, crash detection, ≤3 restarts, pending-call failure, clean shutdown), `runtime_rpc`/`runtime_status` commands, deep-link forwarding to `auth.complete`. Capabilities allow only core defaults, opener, dialog and deep-link. React UI: onboarding, chat with streaming/tool activity/approvals, projects, tasks, GitHub, settings (providers, roles, autonomy, API URL, account).
+Tauri 2 shell: sidecar supervisor (spawn, NDJSON routing, 180 s RPC timeout, crash detection, ≤3 restarts, pending-call failure, clean shutdown), `runtime_rpc`/`runtime_status` commands, single-instance + deep-link forwarding to `auth.complete`. Capabilities allow only core defaults, opener, dialog and deep-link. React UI: onboarding, chat with streaming/tool activity/approvals, projects, tasks, GitHub, settings (providers, roles, autonomy, API URL, account).
 
 ### `services/api`
 Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App service, routes for login/exchange/refresh/logout/me/install/setup/repos/PR creation/PR status/webhooks/preferences, Bun server, Dockerfile, compose file.
 
 ## Known limitations
 
-1. **Live integrations are unverified.** Real GitHub OAuth, App installation, pull requests and PostgreSQL need credentials/servers that were not available. Integration tests use fakes; they prove the logic, not the live GitHub contract.
-2. **Keyring unavailable here.** `secret-tool` is missing in this environment, so provider keys and the refresh token cannot persist. The runtime reports this instead of writing plaintext.
-3. **Desktop verified only under Xvfb/X11.** Window creation, onboarding, IPC and runtime restart work, but GNOME Wayland rendering, the real `eva://` deep-link round trip and post-login views were not exercised (no GitHub credentials/API). Onboarding therefore stops at the auth step in this environment.
+1. **Webhooks are unverified.** The fresh App was created without a webhook (no public URL); `POST /v1/github/webhooks` is implemented and unit-tested but has not received a real delivery. Add a public webhook URL and `GITHUB_WEBHOOK_SECRET` to test it.
+2. **Keyring unavailable here.** `secret-tool` is missing in this environment, so provider keys and the refresh token cannot persist. The runtime reports this instead of writing plaintext; the API login test stored tokens in a temporary file that was deleted.
+3. **Desktop login was not driven end-to-end.** OAuth was exercised through the API with a local capture redirect, and deep-link forwarding was tested separately with a synthetic URL. Completing the real browser → `eva://` → running-window round trip needs a packaged install, GNOME Wayland, and a real provider key.
 4. **No release bundle produced.** `tauri build`/AppImage/deb were not run; packaging is configured and documented.
 5. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
 6. **No auto-update.** Reinstall to upgrade.
@@ -100,8 +122,8 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 
 ## Next steps
 
-1. Supplied credentials + PostgreSQL: run the live OAuth/App flow, install the App, create a real PR, and verify the webhook path.
-2. Launch `bun run desktop:tauri:dev` on Ubuntu GNOME Wayland and fix UI/deep-link issues found there.
+1. Run the full desktop login on Ubuntu GNOME Wayland with the packaged scheme handler; fix UI issues found after onboarding.
+2. Add a public webhook URL and verify signed deliveries end-to-end.
 3. Produce and test the `.deb`/AppImage; add a signed updater.
 4. Add React tests for approval and onboarding state machines.
 5. Phase 6 voice (push-to-talk first) and Phase 7 perception, without changing the agent core.

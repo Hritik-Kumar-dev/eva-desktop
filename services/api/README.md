@@ -18,13 +18,20 @@ cp .env.example .env
 bun run api
 ```
 
-Without `DATABASE_URL` the service uses an in-memory store. That is convenient for tests and `curl`, but every restart loses accounts and sessions. Use PostgreSQL for anything real.
+The server requires PostgreSQL through `DATABASE_URL` and refuses to start without it. The test suite uses an in-memory store instead; there is no in-memory mode for the running server.
 
 With PostgreSQL:
 
 ```bash
 docker compose up -d db
-DATABASE_URL=postgres://eva:eva@localhost:5432/eva bun run api
+DATABASE_URL=postgres://eva:eva@127.0.0.1:5432/eva bun run api
+```
+
+If port 5432 is already in use, publish the database elsewhere:
+
+```bash
+EVA_DB_PORT=5433 docker compose up -d db
+DATABASE_URL=postgres://eva:eva@127.0.0.1:5433/eva bun run api
 ```
 
 Or run the whole stack: `docker compose up --build`. Migrations are applied automatically on startup (`services/api/src/store/pg.ts`).
@@ -39,7 +46,7 @@ Or run the whole stack: `docker compose up --build`. Migrations are applied auto
 | POST | `/v1/auth/exchange` | Exchange one-time code + PKCE verifier for tokens |
 | POST | `/v1/auth/refresh` | Rotate access/refresh tokens |
 | POST | `/v1/auth/logout` | Revoke the current session |
-| GET | `/v1/me` | Account, devices, GitHub App installations |
+| GET | `/v1/me` | Authenticated account profile |
 | GET | `/v1/github/install` | GitHub App installation URL |
 | GET | `/v1/github/setup` | GitHub App setup callback; binds installation to the account |
 | GET | `/v1/github/repositories` | Repositories visible to the installation |

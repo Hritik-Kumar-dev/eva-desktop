@@ -51,7 +51,7 @@ Properties:
 
 ## 3. Deep link registration on Linux
 
-Tauri registers the `eva://` scheme through the bundled desktop file. In a packaged build this happens at install time.
+Tauri registers the `eva://` scheme through the bundled desktop file. In a packaged build this happens at install time. The shell includes `tauri-plugin-single-instance` (with its `deep-link` feature): Linux launches a second process for `eva://`, and that process forwards the URL to the running window instead of opening a duplicate app.
 
 For development, the first `bun run desktop:tauri:dev` may need the scheme registered manually:
 

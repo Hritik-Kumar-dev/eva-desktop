@@ -5,6 +5,8 @@ services:
       POSTGRES_USER: eva
       POSTGRES_PASSWORD: eva
       POSTGRES_DB: eva
+    ports:
+      - "127.0.0.1:${EVA_DB_PORT:-5432}:5432"
     volumes:
       - eva-db:/var/lib/postgresql/data
     healthcheck:

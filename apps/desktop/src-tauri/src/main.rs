@@ -375,6 +375,9 @@ async fn runtime_status(state: State<'_, RuntimeState>) -> Result<Value, String>
 
 fn main() {
     tauri::Builder::default()
+        // Must be registered first: on Linux the OS launches a second process for
+        // eva:// URLs and this forwards the URL to the running instance.
+        .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
