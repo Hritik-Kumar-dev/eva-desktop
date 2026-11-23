@@ -1,5 +1,7 @@
 # Eva
 
+👋 Hello from Eva! This project welcomes you.
+
 Eva is a local-first AI development agent for Linux. It reads, edits, runs and verifies real code on your machine, and can take a change from a local branch to a GitHub pull request.
 
 This repository is the desktop evolution of the original Eva CLI. The legacy CLI at `../eva-agent` is left untouched; this project ports its dependency-free logic and replaces the sandboxed execution layer with a local runtime.
