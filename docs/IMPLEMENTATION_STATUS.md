@@ -16,13 +16,17 @@ This file records what is implemented and **actually verified**, and what is not
 | Local model end-to-end | `bun run scripts/smoke-local-model.ts lfm2.5:latest` | passed: used `list_files` + `read_file`, answered "Demo Project" from the repo |
 | Desktop GUI smoke test | launched under Xvfb/X11 with Vite and the compiled sidecar | window renders; onboarding Welcome → Auth works; IPC established; sidecar kill/restart recovered twice |
 | Packaged Wayland login | `.deb` extracted, launched on GNOME Wayland, real OAuth + packaged `eva://` handler | **pass**: Step 1 → Step 2 with an authenticated session; `auth.user` persisted locally; keyring warning shown |
-| Tauri shell link | `cargo build` in `apps/desktop/src-tauri` | debug binary links and runs; **no release bundle built** |
+| Tauri shell link | `cargo build` and `tauri build --bundles deb` | debug binary links and runs; release `.deb` built and installed system-wide |
 | Live GitHub OAuth | fresh App via manifest, browser authorization, PKCE exchange | **pass**: session + refresh issued for `Hritik-Kumar-dev`; `/v1/me` 200 |
 | Live GitHub App | install through `/v1/github/install`, setup binding | **pass**: installation bound, 75 repositories visible |
 | Live pull request | pushed branch + `POST /v1/github/pulls` | **pass**: PR #1 created, status `open`, `mergeable: true` |
 | PostgreSQL store | `postgres:16-alpine` container, API migrations | **pass**: migrations and all live routes used PostgreSQL |
 | Deep-link forwarding | second process launched with a fake `eva://` URL | **pass**: exited in 47 ms; first instance processed the URL and rejected the unknown state |
-| Linux keyring | user-level `secret-tool`, real Secret Service | **pass**: refresh token stored; login restored after restart with no warning |
+| Linux keyring | system `libsecret-tools`, real Secret Service | **pass**: refresh token stored; login restored after restart with no warning |
+| System `.deb` + deep link | `dpkg -i` system install, default data dir, installed `eva://` handler | **pass**: login completed through `xdg-open`; restart restored Step 2 from the keyring |
+| Local onboarding + first chat | installed app, Ollama `lfm2.5:latest`, `harvey` workspace | **pass**: main/fast roles set to Ollama; `list_files` ran; task completed with no file changes |
+| Approval-gated edit + verification | installed app, OpenAI `gpt-4.1`, Strict autonomy, `harvey` workspace | **pass**: `write_file` and `cat` each required approval; both approved; output was `approval test passed.` |
+| OpenAI model + tool use | installed app, OpenAI `gpt-4.1`, `harvey` workspace | **pass**: read `README.md` and `package.json`; completed in ~3 s with an accurate three-bullet summary |
 
 ## Desktop smoke test (2026-11-24)
 
@@ -80,6 +84,19 @@ Found and fixed:
 
 After installing `secret-tool` from `libsecret-tools` into `~/.local/bin`, the login stored `auth.refresh` in gnome-keyring. Relaunching the packaged app with the normal `eva://` configuration restored Step 2 with no keyring warning, confirming session persistence across restarts.
 
+## System install and deep-link callback (2026-11-24)
+
+Installed the `.deb` system-wide with `dpkg` (through the desktop polkit prompt). `libsecret-tools` is now also installed system-wide; the package's declared dependency pulls it in on a normal `apt` install.
+
+The first installed desktop entry used `Exec=eva-desktop`, so the URL argument was dropped and `xdg-open eva://...` only launched a second process. Added `apps/desktop/src-tauri/eva.desktop` and wired it through `bundle.linux.deb.desktopTemplate`; the generated entry now uses `Exec=eva-desktop %u`. Rebuilt and reinstalled the `.deb`.
+
+Verified with the default data directory (`~/.local/share/dev.eva.desktop`) and no test overrides:
+
+1. Fresh login reached GitHub and captured the callback on a local endpoint (Chrome's external-protocol prompt cannot be automated on this host).
+2. `xdg-open "eva://auth/callback?..."` used the installed `Eva.desktop` handler; single-instance forwarded the URL to the running window.
+3. The UI advanced to **Step 2 · Connect an AI provider**, no keyring warning appeared, and `auth.refresh` was stored (43 bytes).
+4. After closing Eva, restarting the API with the default `eva://auth/callback` redirect and relaunching the installed app restored Step 2 with `auth.user` intact.
+
 ## Phases
 
 | Phase | State | Notes |
@@ -132,19 +149,18 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 ## Known limitations
 
 1. **Webhooks are unverified.** The fresh App was created without a webhook (no public URL); `POST /v1/github/webhooks` is implemented and unit-tested but has not received a real delivery. Add a public webhook URL and `GITHUB_WEBHOOK_SECRET` to test it.
-2. **Keyring on this machine was installed user-level.** `secret-tool` was missing; it was installed under `~/.local/bin` from `libsecret-tools` and now works with the running gnome-keyring. The `.deb` declares `libsecret-tools` so normal installs get it. Login succeeds with a warning when no keyring is available, and persists when it is.
-3. **Chrome's external-protocol prompt was bypassed.** The packaged `eva://` handler and single-instance forwarding were exercised directly after a localhost capture; the native Wayland app itself completed login and reached provider setup. Provider configuration, chat and approvals were not exercised in this packaged run.
-4. **No release bundle produced.** `tauri build`/AppImage/deb were not run; packaging is configured and documented.
-5. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
-6. **No auto-update.** Reinstall to upgrade.
-7. **No React component tests.** UI behavior is covered by types and manual review only.
-8. **SQLite is single-process.** The runtime assumes one instance per data directory; no locking between multiple Eva windows.
-9. **Git pushes use the user's ambient credentials.** Eva does not manage Git credentials; failures surface as Git errors.
+2. **Chrome's external-protocol prompt was bypassed.** The packaged `eva://` handler and single-instance forwarding were exercised directly after a localhost capture; the native Wayland app itself completed login and reached provider setup. Provider configuration, a local chat and approval prompts were exercised separately in the installed app.
+3. **The AppImage deep-link path is untested.** The `.deb` handler and restart were verified; the AppImage desktop entry has not been installed and exercised.
+4. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
+5. **No auto-update.** Reinstall to upgrade.
+6. **No React component tests.** UI behavior is covered by types and manual review only.
+7. **SQLite is single-process.** The runtime assumes one instance per data directory; no locking between multiple Eva windows.
+8. **Git pushes use the user's ambient credentials.** Eva does not manage Git credentials; failures surface as Git errors.
 
 ## Next steps
 
-1. Run the full desktop login on Ubuntu GNOME Wayland with the packaged scheme handler; fix UI issues found after onboarding.
+1. Run a multi-step coding task with an approved edit and a passing project check.
 2. Add a public webhook URL and verify signed deliveries end-to-end.
-3. Produce and test the `.deb`/AppImage; add a signed updater.
+3. Install the AppImage desktop entry and verify its deep-link return; add a signed updater.
 4. Add React tests for approval and onboarding state machines.
 5. Phase 6 voice (push-to-talk first) and Phase 7 perception, without changing the agent core.

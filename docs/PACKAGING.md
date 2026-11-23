@@ -36,14 +36,14 @@ The runtime is bundled as a Tauri resource at `binaries/eva-runtime`; the shell 
 
 ## Desktop integration
 
-- The `eva://` scheme is registered by the packaged desktop entry.
+- The `eva://` scheme is registered by the packaged desktop entry. The `.deb` entry uses `Exec=eva-desktop %u` (via `src-tauri/eva.desktop`), so the callback URL is passed to the app.
 - The AppImage needs a desktop entry for deep links; run the AppImage once, or install the generated `.desktop` file, before testing OAuth returns.
 - No background service is installed. The runtime is a child process of the app and stops when the app exits.
 
 ## Install / uninstall
 
 ```bash
-sudo dpkg -i Eva_0.1.0_amd64.deb     # Debian/Ubuntu
+sudo apt install ./Eva_0.1.0_amd64.deb   # Debian/Ubuntu; resolves libsecret-tools
 # or
 chmod +x Eva_0.1.0_amd64.AppImage && ./Eva_0.1.0_amd64.AppImage
 ```
@@ -52,13 +52,13 @@ Uninstall:
 
 ```bash
 sudo dpkg -r eva        # or the package name shown by `dpkg -l | grep -i eva`
-rm -rf ~/.local/share/eva-desktop   # local SQLite database and logs
+rm -rf ~/.local/share/dev.eva.desktop   # local SQLite database and logs
 ```
 
 Removing the app does not touch keyring entries. Delete them with:
 
 ```bash
-secret-tool clear service eva-desktop auth.refresh
+secret-tool clear service eva-desktop key auth.refresh
 # provider keys: one entry per provider id
 ```
 
@@ -72,5 +72,5 @@ There is no auto-updater yet. Reinstall the newer `.deb`/AppImage. A signed Taur
 2. Fresh install on Ubuntu GNOME Wayland: app launches, runtime starts (sidebar shows "Runtime ready").
 3. Onboarding completes with a local Ollama model and with one BYOK provider.
 4. A coding task runs against a test repository, with command approval.
-5. `eva://` deep link returns to the app after GitHub login.
+5. After a system install, `xdg-open "eva://auth/callback?..."` returns to the running app after GitHub login.
 6. Uninstall removes the app and leaves the keyring/user data as documented.
