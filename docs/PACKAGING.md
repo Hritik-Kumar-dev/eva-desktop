@@ -10,6 +10,8 @@
 
 Packaged releases do **not** require Bun or Rust on the user's machine: the runtime is compiled into a single executable and bundled with the app.
 
+A running keyring daemon (gnome-keyring or KWallet) is required to persist the GitHub refresh token and provider API keys. Without one, Eva still runs and signs in for the current session, but shows a warning and cannot restore the session after restart.
+
 ## Build
 
 ```bash

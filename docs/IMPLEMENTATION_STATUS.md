@@ -15,6 +15,7 @@ This file records what is implemented and **actually verified**, and what is not
 | Compiled runtime sidecar | `bun run runtime:build` then NDJSON smoke test | starts, emits `runtime.ready`, answers `runtime.health`, `provider.list`, `workspace.list` |
 | Local model end-to-end | `bun run scripts/smoke-local-model.ts lfm2.5:latest` | passed: used `list_files` + `read_file`, answered "Demo Project" from the repo |
 | Desktop GUI smoke test | launched under Xvfb/X11 with Vite and the compiled sidecar | window renders; onboarding Welcome → Auth works; IPC established; sidecar kill/restart recovered twice |
+| Packaged Wayland login | `.deb` extracted, launched on GNOME Wayland, real OAuth + packaged `eva://` handler | **pass**: Step 1 → Step 2 with an authenticated session; `auth.user` persisted locally; keyring warning shown |
 | Tauri shell link | `cargo build` in `apps/desktop/src-tauri` | debug binary links and runs; **no release bundle built** |
 | Live GitHub OAuth | fresh App via manifest, browser authorization, PKCE exchange | **pass**: session + refresh issued for `Hritik-Kumar-dev`; `/v1/me` 200 |
 | Live GitHub App | install through `/v1/github/install`, setup binding | **pass**: installation bound, 75 repositories visible |
@@ -59,6 +60,24 @@ Found and fixed during this test:
 - Linux deep links would have launched a second app process and never reached the running window. Added `tauri-plugin-single-instance` with the `deep-link` feature, registered first.
 - The API docs claimed an in-memory server mode; the server actually requires `DATABASE_URL`. Docs, `.env.example` and Compose now state the real requirement and expose the database port for host runs.
 
+## Packaged Wayland login (2026-11-24)
+
+Built `Eva_0.1.0_amd64.deb`, extracted it to `/tmp/eva-pkg`, and registered a user-level `eva://` handler pointing at the packaged binary (no system install; sudo was unavailable). The app ran natively on GNOME Wayland, resolved its bundled runtime from `/usr/lib/Eva/binaries/eva-runtime`, and rendered onboarding through AT-SPI.
+
+Flow exercised:
+
+1. AT-SPI activated **Continue** and **Continue with GitHub** in the packaged app.
+2. The app opened the API's OAuth start; GitHub authorized the App and redirected to the API callback.
+3. The callback's one-time code/state was delivered to the packaged `eva://` handler with `xdg-open`; single-instance forwarded it to the running window.
+4. `auth.complete` exchanged the code, persisted `auth.user` in SQLite, and the UI advanced to **Step 2 · Connect an AI provider**.
+
+Chrome's “Open Eva (packaged)?” external-protocol prompt cannot be clicked by the available Wayland input tools (`wtype` is unsupported by GNOME, `ydotool` needs a root daemon), so the test used a localhost capture redirect and invoked the registered scheme handler directly. The packaged handler, single-instance forwarding, token exchange and UI transition were all real.
+
+Found and fixed:
+
+- **Keyring failure broke a successful login.** `auth.complete` threw while storing the refresh token, so no `auth.state` was emitted. It now keeps the session for the run, warns the user, and continues.
+- **The desktop redirect was hardcoded** to `eva://auth/callback`, so a self-hosted or test redirect was rejected by the API. The runtime now uses `EVA_DESKTOP_REDIRECT` (option or env, same default).
+
 ## Phases
 
 | Phase | State | Notes |
@@ -66,7 +85,7 @@ Found and fixed during this test:
 | 0 — Audit | Done | `PROJECT_AUDIT.md`, `ARCHITECTURE.md`, `MIGRATION_PLAN.md`, `SECURITY_MODEL.md` |
 | 1 — Eva Core | Done | shared protocol, permissions, providers, tools, agent loop, database, GitHub App client, runtime, CLI |
 | 2 — Desktop foundation | Implemented and smoke-tested | Tauri 2 shell + React UI + supervised sidecar + IPC + streaming + health/restart |
-| 3 — Auth and onboarding | Live OAuth verified; UI partially exercised | OAuth PKCE + accounts + devices + sessions; 8-step onboarding UI |
+| 3 — Auth and onboarding | Live OAuth verified in the packaged app | OAuth PKCE + accounts + devices + sessions; 8-step onboarding UI; provider setup not completed |
 | 4 — Coding agent | Done locally | workspace containment, fs/search/patch/command tools, approvals, tests |
 | 5 — GitHub workflow | Live PR verified | local git tools with push verification, PR create/status, checks; webhooks implemented but not exercised |
 | 6 — Voice | Not started | architecture leaves room; no audio code yet |
@@ -111,8 +130,8 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 ## Known limitations
 
 1. **Webhooks are unverified.** The fresh App was created without a webhook (no public URL); `POST /v1/github/webhooks` is implemented and unit-tested but has not received a real delivery. Add a public webhook URL and `GITHUB_WEBHOOK_SECRET` to test it.
-2. **Keyring unavailable here.** `secret-tool` is missing in this environment, so provider keys and the refresh token cannot persist. The runtime reports this instead of writing plaintext; the API login test stored tokens in a temporary file that was deleted.
-3. **Desktop login was not driven end-to-end.** OAuth was exercised through the API with a local capture redirect, and deep-link forwarding was tested separately with a synthetic URL. Completing the real browser → `eva://` → running-window round trip needs a packaged install, GNOME Wayland, and a real provider key.
+2. **Keyring unavailable here.** `secret-tool` is missing in this environment, so provider keys and the refresh token cannot persist. Login now succeeds with an explicit warning; the session lasts until restart. On a machine with gnome-keyring/KWallet, the refresh token is stored.
+3. **Chrome's external-protocol prompt was bypassed.** The packaged `eva://` handler and single-instance forwarding were exercised directly after a localhost capture; the native Wayland app itself completed login and reached provider setup. Provider configuration, chat and approvals were not exercised in this packaged run.
 4. **No release bundle produced.** `tauri build`/AppImage/deb were not run; packaging is configured and documented.
 5. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
 6. **No auto-update.** Reinstall to upgrade.

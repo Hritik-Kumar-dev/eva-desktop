@@ -55,6 +55,7 @@ export interface RuntimeOptions {
   database?: EvaDatabase;
   fetch?: typeof fetch;
   defaultApiBaseUrl?: string;
+  desktopRedirect?: string;
 }
 
 interface RunningTask {
@@ -91,6 +92,7 @@ export class EvaRuntime {
   private readonly authPending = new Map<string, { verifier: string; createdAt: number }>();
   private readonly dataDir: string;
   apiBaseUrl: string;
+  private readonly desktopRedirect: string;
   private sessionToken: string | null = null;
   private authUser: SessionUser | undefined;
   private closed = false;
@@ -104,6 +106,8 @@ export class EvaRuntime {
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.apiBaseUrl =
       this.db.getPreference<string>('api.baseUrl', options.apiBaseUrl ?? options.defaultApiBaseUrl ?? 'http://127.0.0.1:8787');
+    this.desktopRedirect =
+      options.desktopRedirect ?? process.env.EVA_DESKTOP_REDIRECT ?? 'eva://auth/callback';
     this.router = new ModelRouter({
       providers: [],
       roles: this.db.getModelRoles(),
@@ -869,7 +873,7 @@ export class EvaRuntime {
     url.searchParams.set('state', state);
     url.searchParams.set('code_challenge', challenge);
     url.searchParams.set('code_challenge_method', 'S256');
-    url.searchParams.set('redirect_uri', 'eva://auth/callback');
+    url.searchParams.set('redirect_uri', this.desktopRedirect);
     return { url: url.toString(), state };
   }
 
@@ -915,7 +919,18 @@ export class EvaRuntime {
 
     this.sessionToken = tokens.sessionToken;
     this.authUser = tokens.user;
-    await this.secrets.set(AUTH_REFRESH_SECRET, tokens.refreshToken);
+    try {
+      await this.secrets.set(AUTH_REFRESH_SECRET, tokens.refreshToken);
+    } catch {
+      // A missing keyring must not discard a completed OAuth exchange; the
+      // session works for this run, it just cannot be restored after restart.
+      this.emit({
+        type: 'runtime.error',
+        code: 'keyring_unavailable',
+        message:
+          'Signed in, but the refresh token could not be saved to the keyring. Eva will sign out when it restarts.',
+      });
+    }
     this.db.setPreference('auth.user', tokens.user);
     this.emit({ type: 'auth.state', state: { authenticated: true, user: tokens.user } });
     return { authenticated: true, user: tokens.user };

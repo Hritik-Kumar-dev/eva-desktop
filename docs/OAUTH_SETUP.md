@@ -53,6 +53,10 @@ Properties:
 
 Tauri registers the `eva://` scheme through the bundled desktop file. In a packaged build this happens at install time. The shell includes `tauri-plugin-single-instance` (with its `deep-link` feature): Linux launches a second process for `eva://`, and that process forwards the URL to the running window instead of opening a duplicate app.
 
+`EVA_DESKTOP_REDIRECT` must match on both sides: the API validates the `redirect_uri` sent by the runtime's `auth.begin`, and the runtime reads the value from its environment (default `eva://auth/callback`). A self-hosted API with a different redirect needs the same value set for the runtime. Chrome shows an “Open Eva?” prompt the first time; accepting it launches the packaged handler.
+
+Login does not depend on the keyring. If no keyring daemon is available, Eva completes the session, warns that the refresh token could not be saved, and requires a new login after restart.
+
 For development, the first `bun run desktop:tauri:dev` may need the scheme registered manually:
 
 ```bash
