@@ -33,7 +33,7 @@ bun run cli inspect --json
 bun run desktop:tauri:dev
 ```
 
-Provider keys are stored with the Linux keyring (`secret-tool`). If no keyring is available Eva runs without persistent secrets and says so; configure one before using BYOK providers.
+Provider keys and the GitHub refresh token are stored with the Linux keyring via `secret-tool` (Ubuntu package `libsecret-tools`; the `.deb` declares it). If no keyring is available Eva still completes sign-in but warns that the session cannot be restored; install `libsecret-tools` and run a keyring daemon (gnome-keyring/KWallet) for persistence.
 
 ## Repository layout
 

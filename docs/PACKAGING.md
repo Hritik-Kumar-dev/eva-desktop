@@ -6,6 +6,7 @@
 - Rust toolchain ≥ 1.77
 - Bun ≥ 1.2
 - `webkit2gtk-4.1`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`
+- Runtime: `libsecret-tools` (provides `secret-tool`; declared as a `.deb` dependency) and a running keyring daemon
 - Tauri CLI (installed as a workspace dev dependency; use `bunx tauri`)
 
 Packaged releases do **not** require Bun or Rust on the user's machine: the runtime is compiled into a single executable and bundled with the app.

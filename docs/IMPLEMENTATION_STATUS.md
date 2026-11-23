@@ -22,7 +22,7 @@ This file records what is implemented and **actually verified**, and what is not
 | Live pull request | pushed branch + `POST /v1/github/pulls` | **pass**: PR #1 created, status `open`, `mergeable: true` |
 | PostgreSQL store | `postgres:16-alpine` container, API migrations | **pass**: migrations and all live routes used PostgreSQL |
 | Deep-link forwarding | second process launched with a fake `eva://` URL | **pass**: exited in 47 ms; first instance processed the URL and rejected the unknown state |
-| Linux keyring | — | **not run**; `secret-tool` is unavailable here. Runtime logs a warning and continues without persistent secrets |
+| Linux keyring | user-level `secret-tool`, real Secret Service | **pass**: refresh token stored; login restored after restart with no warning |
 
 ## Desktop smoke test (2026-11-24)
 
@@ -78,6 +78,8 @@ Found and fixed:
 - **Keyring failure broke a successful login.** `auth.complete` threw while storing the refresh token, so no `auth.state` was emitted. It now keeps the session for the run, warns the user, and continues.
 - **The desktop redirect was hardcoded** to `eva://auth/callback`, so a self-hosted or test redirect was rejected by the API. The runtime now uses `EVA_DESKTOP_REDIRECT` (option or env, same default).
 
+After installing `secret-tool` from `libsecret-tools` into `~/.local/bin`, the login stored `auth.refresh` in gnome-keyring. Relaunching the packaged app with the normal `eva://` configuration restored Step 2 with no keyring warning, confirming session persistence across restarts.
+
 ## Phases
 
 | Phase | State | Notes |
@@ -130,7 +132,7 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 ## Known limitations
 
 1. **Webhooks are unverified.** The fresh App was created without a webhook (no public URL); `POST /v1/github/webhooks` is implemented and unit-tested but has not received a real delivery. Add a public webhook URL and `GITHUB_WEBHOOK_SECRET` to test it.
-2. **Keyring unavailable here.** `secret-tool` is missing in this environment, so provider keys and the refresh token cannot persist. Login now succeeds with an explicit warning; the session lasts until restart. On a machine with gnome-keyring/KWallet, the refresh token is stored.
+2. **Keyring on this machine was installed user-level.** `secret-tool` was missing; it was installed under `~/.local/bin` from `libsecret-tools` and now works with the running gnome-keyring. The `.deb` declares `libsecret-tools` so normal installs get it. Login succeeds with a warning when no keyring is available, and persists when it is.
 3. **Chrome's external-protocol prompt was bypassed.** The packaged `eva://` handler and single-instance forwarding were exercised directly after a localhost capture; the native Wayland app itself completed login and reached provider setup. Provider configuration, chat and approvals were not exercised in this packaged run.
 4. **No release bundle produced.** `tauri build`/AppImage/deb were not run; packaging is configured and documented.
 5. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.

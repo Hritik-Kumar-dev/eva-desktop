@@ -31,6 +31,11 @@
     "targets": ["deb", "appimage"],
     "icon": ["icons/128x128.png", "icons/icon.png"],
     "resources": ["binaries/eva-runtime"],
+    "linux": {
+      "deb": {
+        "depends": ["libsecret-tools"]
+      }
+    },
     "category": "DeveloperTool",
     "shortDescription": "Local-first AI development agent",
     "longDescription": "Eva is a local-first AI development agent for Linux. Coding runs on your machine; the cloud service only handles accounts and GitHub integration."
