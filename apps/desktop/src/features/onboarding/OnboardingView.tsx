@@ -11,6 +11,7 @@ export function OnboardingView(): JSX.Element {
   const {
     state,
     beginAuth,
+    cancelAuth,
     addWorkspace,
     setRoles,
     updateSettings,
@@ -144,10 +145,16 @@ export function OnboardingView(): JSX.Element {
               Eva opens your browser. After you authorize Eva, the callback returns to this app through the
               <code className="inline"> eva:// </code> deep link and registers this device.
             </p>
-            <button className="primary" onClick={() => void beginAuth()} disabled={state.authBusy}>
-              {state.authBusy ? 'Waiting for GitHub…' : 'Continue with GitHub'}
-            </button>
+            <div className="row">
+              <button className="primary" onClick={() => void beginAuth()} disabled={state.authBusy}>
+                {state.authBusy ? 'Waiting for GitHub…' : 'Continue with GitHub'}
+              </button>
+              {state.authBusy ? <button onClick={cancelAuth}>Cancel sign-in</button> : null}
+            </div>
             <div className="hint" style={{ marginTop: 10 }}>
+              {state.authBusy
+                ? 'Finish signing in in your browser. If nothing opened, cancel and try again. '
+                : null}
               GitHub sign-in is required for Eva Desktop. The legacy CLI remains usable without an account.
             </div>
           </div>
@@ -298,23 +305,10 @@ export function OnboardingView(): JSX.Element {
           </div>
         ) : null}
 
-        <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
+        <div className="row" style={{ marginTop: 14 }}>
           <button className="ghost" onClick={back} disabled={stepIndex === 0 || step === 'auth'}>
             Back
           </button>
-          <div className="row">
-            {state.settings?.onboardingComplete ? null : (
-              <button
-                className="ghost"
-                onClick={async () => {
-                  await updateSettings({ onboardingComplete: true });
-                  setNav('chat');
-                }}
-              >
-                Skip setup
-              </button>
-            )}
-          </div>
         </div>
       </div>
     </div>

@@ -267,6 +267,7 @@ interface Store {
   removeProvider: (providerId: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
   beginAuth: () => Promise<void>;
+  cancelAuth: () => void;
   logout: () => Promise<void>;
   listRepositories: () => Promise<Array<{ fullName: string; private: boolean; defaultBranch: string }>>;
   installGitHubApp: () => Promise<void>;
@@ -330,6 +331,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           settings,
           auth: auth.authenticated ? auth : { authenticated: false },
           activeWorkspaceId,
+          // A restarted runtime has no in-flight task; never leave the UI spinning.
+          busy: false,
+          streaming: '',
         },
       });
 
@@ -368,7 +372,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     let unlisten: (() => void) | undefined;
     let cancelled = false;
 
-    void onEvaEvent((event) => dispatch({ type: 'event', event }))
+    void onEvaEvent((event) => {
+      dispatch({ type: 'event', event });
+      // A respawned sidecar loses its in-memory session and task state: resync.
+      if (event.type === 'runtime.error' && event.code === 'runtime_restarted') {
+        void bootstrap();
+      }
+    })
       .then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
@@ -550,11 +560,29 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         dispatch({ type: 'patch', patch: { authBusy: true, error: undefined } });
         try {
           const result = await rpc('auth.begin');
-          await openExternal(result.url);
+          // A broken default browser must not leave the sign-in button spinning forever.
+          await Promise.race([
+            openExternal(result.url),
+            new Promise<void>((_, reject) =>
+              setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      'Could not open a browser for GitHub sign-in. Check your default browser, then try again.'
+                    )
+                  ),
+                15_000
+              )
+            ),
+          ]);
         } catch (error) {
           dispatch({ type: 'patch', patch: { authBusy: false } });
           setError(error);
         }
+      },
+
+      cancelAuth: () => {
+        dispatch({ type: 'patch', patch: { authBusy: false } });
       },
 
       logout: async () => {

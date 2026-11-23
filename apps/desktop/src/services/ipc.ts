@@ -27,7 +27,7 @@ export async function rpc<M extends ClientMethod>(
   params: ParamsOf<M> | Record<string, unknown> = {}
 ): Promise<any> {
   assertTauri();
-  return invoke('runtime_rpc', { method, params });
+  return invoke('runtime_rpc', { request: { method, params } });
 }
 
 export async function runtimeStatus(): Promise<RuntimeStatus> {

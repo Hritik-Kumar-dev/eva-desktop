@@ -14,11 +14,28 @@ This file records what is implemented and **actually verified**, and what is not
 | Rust shell | `cargo check` in `apps/desktop/src-tauri` | clean |
 | Compiled runtime sidecar | `bun run runtime:build` then NDJSON smoke test | starts, emits `runtime.ready`, answers `runtime.health`, `provider.list`, `workspace.list` |
 | Local model end-to-end | `bun run scripts/smoke-local-model.ts lfm2.5:latest` | passed: used `list_files` + `read_file`, answered "Demo Project" from the repo |
-| Desktop GUI launch | — | **not run** in this environment (no interactive session) |
+| Desktop GUI smoke test | launched under Xvfb/X11 with Vite and the compiled sidecar | window renders; onboarding Welcome → Auth works; IPC established; sidecar kill/restart recovered twice |
 | Tauri bundle | — | **not built**; `cargo check` only |
 | Live GitHub OAuth / App | — | **not run**; no real client credentials/private key configured |
 | PostgreSQL store | — | **not run**; no PostgreSQL server available here (route tests use the in-memory store) |
 | Linux keyring | — | **not run**; `secret-tool` is unavailable here. Runtime logs a warning and continues without persistent secrets |
+
+## Desktop smoke test (2026-11-24)
+
+Built with `cargo build` and launched against the Vite dev server on an isolated Xvfb display, with the compiled sidecar served from the resource path (`target/debug/binaries/eva-runtime`).
+
+Verified:
+
+- Window maps at 1180×780; onboarding welcome screen renders with the dark theme.
+- Continue → GitHub auth step renders; the runtime answers `runtime.hello`/`settings.get`/`auth.status` over the Tauri bridge.
+- Killing the sidecar is detected; the shell respawns it (twice) and the renderer shows “The local runtime was restarted.”
+- Production frontend build (`tsc` + Vite) and desktop typecheck pass after the fixes.
+
+Found and fixed during this test:
+
+- `runtime_rpc` invoked with the wrong argument shape, so every RPC failed with “missing required key request”. The renderer now sends `{ request: { method, params } }`.
+- “Skip setup” bypassed nothing (auth is mandatory) and acted as a dead control; removed.
+- GitHub sign-in could wait forever if the browser did not open or the user aborted. Added **Cancel sign-in**, a browser-open timeout, and a runtime-restart resync (re-bootstrap, clear busy/streaming).
 
 ## Phases
 
@@ -73,7 +90,7 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 
 1. **Live integrations are unverified.** Real GitHub OAuth, App installation, pull requests and PostgreSQL need credentials/servers that were not available. Integration tests use fakes; they prove the logic, not the live GitHub contract.
 2. **Keyring unavailable here.** `secret-tool` is missing in this environment, so provider keys and the refresh token cannot persist. The runtime reports this instead of writing plaintext.
-3. **Desktop GUI never launched.** Frontend and Rust compile, and the compiled sidecar is verified over stdio, but window creation, deep-link delivery and the Tauri→runtime flow were not exercised interactively.
+3. **Desktop verified only under Xvfb/X11.** Window creation, onboarding, IPC and runtime restart work, but GNOME Wayland rendering, the real `eva://` deep-link round trip and post-login views were not exercised (no GitHub credentials/API). Onboarding therefore stops at the auth step in this environment.
 4. **No release bundle produced.** `tauri build`/AppImage/deb were not run; packaging is configured and documented.
 5. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
 6. **No auto-update.** Reinstall to upgrade.
