@@ -73,7 +73,8 @@ export class McpManager {
           : new StreamableHTTPClientTransport(new URL(config.url!), { requestInit: { headers: secret.headers } });
       await client.connect(transport, { timeout: 15_000 });
       const tools: Tool[] = []; let cursor: string | undefined;
-      do { const page = await client.listTools(cursor ? { cursor } : {}, { timeout: 15_000 }); tools.push(...page.tools); cursor = page.nextCursor; } while (cursor && tools.length < 500);
+      const seen = new Set<string>();
+      do { if (cursor && seen.has(cursor)) throw new Error('MCP server repeated a pagination cursor'); if (cursor) seen.add(cursor); const page = await client.listTools(cursor ? { cursor } : {}, { timeout: 15_000 }); tools.push(...page.tools); cursor = page.nextCursor; } while (cursor && tools.length < 500);
       const connection = { client, tools };
       this.connections.set(config.id, connection); this.errors.delete(config.id);
       client.onclose = () => { if (this.connections.get(config.id) === connection) this.connections.delete(config.id); };

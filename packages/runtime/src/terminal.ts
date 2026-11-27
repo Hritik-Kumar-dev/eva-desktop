@@ -52,6 +52,9 @@ export class TerminalManager {
     if (!session) return;
     session.terminal.close(); // SIGHUP to the controlling shell and its foreground job.
     session.process.kill();
+    const timer = setTimeout(() => { if (session.process.exitCode === null) session.process.kill('SIGKILL'); }, 2000);
+    timer.unref();
+    void session.process.exited.finally(() => clearTimeout(timer));
     this.sessions.delete(id);
   }
   async shutdown() {

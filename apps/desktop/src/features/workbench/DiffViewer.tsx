@@ -46,6 +46,7 @@ export function DiffViewer({
   error,
   mode,
   onModeChange,
+  lockMode = false,
   onOpenFile,
   onChanged,
   subtitle,
@@ -64,6 +65,7 @@ export function DiffViewer({
   error: string;
   mode: DiffMode;
   onModeChange: (mode: DiffMode) => void;
+  lockMode?: boolean;
   onOpenFile?: () => void;
   onChanged?: () => Promise<void>;
   subtitle?: string;
@@ -186,7 +188,7 @@ export function DiffViewer({
             whole-file staging only
           </span>
         ) : null}
-        <div className="segmented" role="group" aria-label="Diff layout">
+        {!lockMode ? <div className="segmented" role="group" aria-label="Diff layout">
           <button
             className={mode === 'inline' ? 'active' : ''}
             onClick={() => onModeChange('inline')}
@@ -201,7 +203,7 @@ export function DiffViewer({
           >
             Split
           </button>
-        </div>
+        </div> : null}
         {onOpenFile && kind !== 'D' ? (
           <button className="ghost" onClick={onOpenFile}>
             Open file

@@ -66,6 +66,7 @@ export class BrowserManager {
       for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error('Browser disconnected')); }
       this.pending.clear(); this.tabs.clear(); this.active.clear();
       if (this.socket === socket) this.socket = undefined;
+      if (child.exitCode === null) child.kill();
     });
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { socket.close(); reject(new Error('Browser connection timed out')); }, 10_000);
@@ -181,7 +182,10 @@ export class BrowserManager {
       if (action === 'select-tab') this.active.set(workspaceId, args.tabId);
       else {
         await this.call('Target.closeTarget', { targetId: args.tabId }); this.tabs.delete(args.tabId);
-        if (this.active.get(workspaceId) === args.tabId) this.active.delete(workspaceId);
+        if (this.active.get(workspaceId) === args.tabId) {
+          const next = [...this.tabs.values()].find((tab) => tab.workspaceId === workspaceId);
+          if (next) this.active.set(workspaceId, next.id); else this.active.delete(workspaceId);
+        }
       }
     } else throw new Error(`Unknown browser action: ${action}`);
     return { ok: true };

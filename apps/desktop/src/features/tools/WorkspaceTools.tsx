@@ -59,7 +59,7 @@ function LiveChanges({ workspaceId }: { workspaceId: string }): JSX.Element {
     </select></div>
     {selected ? <DiffViewer path={selected} diffPath={selected} staged={Boolean(entry?.staged && !entry.unstaged)} kind={entry?.kind ?? 'M'}
       diff={live?.diff ?? current?.diff ?? ''} binary={live?.binary ?? false} loading={false} error={current ? '' : error}
-      mode="inline" onModeChange={() => {}} allowHunks={false} subtitle={live ? 'Live working tree · includes existing changes' : 'Latest agent edit'} />
+      mode="inline" onModeChange={() => {}} lockMode allowHunks={false} subtitle={live ? 'Live working tree · includes existing changes' : 'Latest agent edit'} />
       : <div className="tools-empty">Edits appear here as EVA or your terminal changes files.</div>}
   </div>;
 }

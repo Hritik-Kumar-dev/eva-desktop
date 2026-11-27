@@ -33,12 +33,12 @@ export function BrowserView({ workspaceId }: { workspaceId: string }): JSX.Eleme
       </div>)}
       <button onClick={() => act('new-tab')} aria-label="New browser tab">+</button>
     </div>
-    <form className="tools-toolbar" onSubmit={(event) => { event.preventDefault(); editing.current = false; act('navigate', { url: address }); }}>
+    <form className="tools-toolbar" onSubmit={(event) => { event.preventDefault(); editing.current = false; if (address.trim()) act('navigate', { url: address.trim() }); }}>
       <button type="button" onClick={() => act('back')} aria-label="Back">←</button>
       <button type="button" onClick={() => act('forward')} aria-label="Forward">→</button>
       <button type="button" onClick={() => act('reload')} aria-label="Reload">↻</button>
       <input aria-label="Website address" placeholder="Enter a website URL" value={address} onChange={(e) => setAddress(e.target.value)} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} />
-      <button type="submit">Go</button>
+      <button type="submit" disabled={!address.trim()}>Go</button>
     </form>
     {error ? <div className="tools-error" role="alert">{error}</div> : null}
     {snapshot?.dialog ? <div className="tools-toolbar"><span>{snapshot.dialog}</span><button onClick={() => act('dialog', { accept: true })}>OK</button><button onClick={() => act('dialog', { accept: false })}>Cancel</button></div> : null}
