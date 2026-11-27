@@ -3,8 +3,9 @@ import { useApp } from '../../store.js';
 import { Field, Pill } from '../../components.js';
 import { ProviderForm } from '../settings/ProviderForm.js';
 import { rpc } from '../../services/ipc.js';
+import { selectableChatModels } from '../../models.js';
 
-const STEPS = ['welcome', 'auth', 'provider', 'model', 'github', 'workspace', 'test'] as const;
+const STEPS = ['welcome', 'auth', 'github', 'provider', 'model', 'workspace', 'test'] as const;
 type Step = (typeof STEPS)[number];
 
 export function OnboardingView(): JSX.Element {
@@ -20,14 +21,15 @@ export function OnboardingView(): JSX.Element {
     setNav,
   } = useApp();
 
-  const [step, setStep] = useState<Step>(state.auth.authenticated ? 'provider' : 'welcome');
+  const [step, setStep] = useState<Step>(state.auth.authenticated ? 'github' : 'welcome');
   const [selectedModel, setSelectedModel] = useState('');
   const [checks, setChecks] = useState<Array<{ label: string; ok: boolean; detail: string }>>([]);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (step === 'auth' && state.auth.authenticated) setStep('provider');
+    if (step === 'auth' && state.auth.authenticated) setStep('github');
+    if (step === 'provider' && !state.auth.authenticated) setStep('auth');
   }, [step, state.auth.authenticated]);
 
   const stepIndex = STEPS.indexOf(step);
@@ -35,7 +37,7 @@ export function OnboardingView(): JSX.Element {
   const models = useMemo(
     () =>
       state.providers.flatMap((provider) =>
-        provider.models.map((model) => ({
+        selectableChatModels(provider.models).map((model) => ({
           value: `${provider.id}::${model}`,
           label: `${provider.label} · ${model}`,
           providerId: provider.id,
@@ -46,7 +48,11 @@ export function OnboardingView(): JSX.Element {
   );
 
   const next = () => setStep(STEPS[Math.min(STEPS.length - 1, stepIndex + 1)] as Step);
-  const back = () => setStep(STEPS[Math.max(0, stepIndex - 1)] as Step);
+  const back = () => {
+    let index = Math.max(0, stepIndex - 1);
+    if (STEPS[index] === 'auth' && state.auth.authenticated) index = Math.max(0, index - 1);
+    setStep(STEPS[index] as Step);
+  };
 
   const runChecks = async () => {
     setChecking(true);
@@ -162,7 +168,7 @@ export function OnboardingView(): JSX.Element {
 
         {step === 'provider' ? (
           <div className="card">
-            <h3 className="card-title">Step 2 · Connect an AI provider</h3>
+            <h3 className="card-title">Step 3 · Connect an AI provider</h3>
             <p className="muted">
               Use a local Ollama model, or bring a key for OpenAI, Anthropic, Gemini, OpenRouter or any
               OpenAI-compatible endpoint. Keys are stored in the Linux keyring.
@@ -184,7 +190,7 @@ export function OnboardingView(): JSX.Element {
 
         {step === 'model' ? (
           <div className="card">
-            <h3 className="card-title">Step 3 · Choose a coding model</h3>
+            <h3 className="card-title">Step 4 · Choose a coding model</h3>
             {models.length === 0 ? (
               <div className="hint">No models discovered yet. Add a provider first.</div>
             ) : (
@@ -215,8 +221,8 @@ export function OnboardingView(): JSX.Element {
               >
                 Use this model
               </button>
-              <button className="ghost" onClick={() => setStep('github')}>
-                Skip
+              <button className="ghost" onClick={() => setStep('workspace')}>
+                Skip for now
               </button>
             </div>
           </div>
@@ -224,17 +230,22 @@ export function OnboardingView(): JSX.Element {
 
         {step === 'github' ? (
           <div className="card">
-            <h3 className="card-title">Step 4 · Connect repositories (optional)</h3>
+            <h3 className="card-title">Step 2 · Install the EVA GitHub App</h3>
             <p className="muted">
-              Install the Eva GitHub App to let Eva list repositories, create pull requests and read checks. Choose
-              only the repositories Eva should access. Local coding works without it.
+              Your GitHub account is connected. Install the EVA GitHub App now so EVA can list repositories, open
+              pull requests, and read checks. Choose only the repositories EVA should access. Local coding still
+              works without it.
             </p>
+            <div className="github-install-note">
+              The install opens in your browser. Return here when GitHub finishes, then continue to choose a model
+              and project.
+            </div>
             <div className="row">
               <button className="primary" onClick={() => void installGitHubApp()}>
-                Install Eva GitHub App
+                Install EVA GitHub App
               </button>
-              <button className="ghost" onClick={next}>
-                Later
+              <button onClick={next}>
+                Continue
               </button>
             </div>
           </div>

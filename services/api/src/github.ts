@@ -26,6 +26,36 @@ export interface GitHubService {
     mergeable: boolean | null;
     checks: Array<{ name: string; status: string; conclusion: string | null }>;
   }>;
+  listPullRequests(
+    installationId: string,
+    input: { owner: string; repo: string; state?: 'open' | 'closed' | 'all' }
+  ): Promise<
+    Array<{
+      number: number;
+      title: string;
+      state: string;
+      user: string;
+      base: string;
+      head: string;
+      url: string;
+      draft: boolean;
+      additions?: number;
+      deletions?: number;
+      changedFiles?: number;
+    }>
+  >;
+  listPullRequestFiles(
+    installationId: string,
+    input: { owner: string; repo: string; number: number }
+  ): Promise<
+    Array<{
+      filename: string;
+      status: string;
+      additions: number;
+      deletions: number;
+      patch?: string;
+    }>
+  >;
   verifyRepositoryAccess(installationId: string, owner: string, repo: string): Promise<void>;
 }
 
@@ -127,6 +157,13 @@ export class RealGitHubService implements GitHubService {
 
   async getPullRequest(installationId: string, input: { owner: string; repo: string; number: number }) {
     return this.app.getPullRequest(installationId, input);
+  }
+
+  async listPullRequests(installationId: string, input: { owner: string; repo: string; state?: 'open' | 'closed' | 'all' }) {
+    return this.app.listPullRequests(installationId, input);
+  }
+  async listPullRequestFiles(installationId: string, input: { owner: string; repo: string; number: number }) {
+    return this.app.listPullRequestFiles(installationId, input);
   }
 
   async verifyRepositoryAccess(installationId: string, owner: string, repo: string): Promise<void> {

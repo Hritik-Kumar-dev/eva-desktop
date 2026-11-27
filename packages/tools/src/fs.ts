@@ -267,14 +267,64 @@ export const writeFileTool: ToolDefinition<{ path: string; content: string }> = 
   },
   schema: z.object({ path: z.string().min(1), content: z.string().max(2_000_000) }),
   execute: async (args, context) => {
+    let before: string | null = null;
+    try {
+      before = await context.executor.readFile(args.path, MAX_READ_BYTES);
+    } catch {
+      before = null;
+    }
     const result = await context.executor.writeFile(args.path, args.content);
-    return ok(`Wrote ${result.relativePath} (${result.bytes} bytes)`, result);
+    return ok(`Wrote ${result.relativePath} (${result.bytes} bytes)`, {
+      ...result,
+      before,
+      after: args.content,
+    });
   },
   assess: (args) => ({
     title: 'Write file',
     preview: `${args.path} (${Buffer.byteLength(args.content, 'utf8')} bytes)`,
     paths: [args.path],
     reason: 'Creates or overwrites a file in the workspace',
+  }),
+};
+
+export const writeAbsoluteFileTool: ToolDefinition<{ path: string; content: string }> = {
+  name: 'write_absolute_file',
+  description:
+    'Create or overwrite a file at an explicit absolute path outside the active project. Use only when the user names that path and wants a file there. Parent directories are created. This action always requires approval.',
+  category: 'high_impact',
+  parameters: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Absolute file path, e.g. /home/user/notes/todo.md' },
+      content: { type: 'string', description: 'Full file content' },
+    },
+    required: ['path', 'content'],
+  },
+  schema: z.object({ path: z.string().min(1), content: z.string().max(2_000_000) }),
+  execute: async (args, context) => {
+    if (!path.isAbsolute(args.path)) {
+      return fail('validation', 'write_absolute_file requires an absolute path');
+    }
+    let before: string | null = null;
+    try {
+      before = await context.executor.readAbsoluteFile(args.path, MAX_READ_BYTES);
+    } catch {
+      before = null;
+    }
+    const result = await context.executor.writeAbsoluteFile(args.path, args.content);
+    return ok(`Wrote ${result.absolutePath} (${result.bytes} bytes)`, {
+      path: result.absolutePath,
+      before,
+      after: args.content,
+      bytes: result.bytes,
+    });
+  },
+  assess: (args) => ({
+    title: 'Write file outside project',
+    preview: `${args.path} (${Buffer.byteLength(args.content, 'utf8')} bytes)`,
+    paths: [args.path],
+    reason: 'The user asked EVA to create or overwrite a file outside the active project',
   }),
 };
 
@@ -319,7 +369,7 @@ export const applyPatchTool: ToolDefinition<{
       .max(50),
   }),
   execute: async (args, context): Promise<ToolResult> => {
-    const changed: Array<{ path: string; replacements: number }> = [];
+    const changed: Array<{ path: string; replacements: number; before: string; after: string }> = [];
 
     for (const edit of args.edits) {
       const checked = await assertFile(context.executor, edit.path);
@@ -348,7 +398,7 @@ export const applyPatchTool: ToolDefinition<{
         : content.replace(edit.oldText, edit.newText);
 
       await context.executor.writeFile(edit.path, next);
-      changed.push({ path: checked.resolved.relativePath, replacements: occurrences });
+      changed.push({ path: checked.resolved.relativePath, replacements: occurrences, before: content, after: next });
     }
 
     return ok(
@@ -402,8 +452,17 @@ export const deleteFileTool: ToolDefinition<{ path: string; recursive: boolean }
       return fail('validation', `${resolved.relativePath} is a directory; set recursive to delete it`);
     }
 
+    let before: string | null = null;
+    if (stat.isFile) {
+      try {
+        before = await context.executor.readFile(resolved.relativePath, MAX_READ_BYTES);
+      } catch {
+        before = null;
+      }
+    }
+
     await context.executor.remove(resolved.relativePath, args.recursive);
-    return ok(`Deleted ${resolved.relativePath}`, { path: resolved.relativePath });
+    return ok(`Deleted ${resolved.relativePath}`, { path: resolved.relativePath, before, after: null });
   },
   assess: (args) => ({
     title: 'Delete',
@@ -438,6 +497,7 @@ export function filesystemTools(): ToolDefinition[] {
     readFileTool,
     searchCodeTool,
     writeFileTool,
+    writeAbsoluteFileTool,
     applyPatchTool,
     deleteFileTool,
     workspaceInfoTool,

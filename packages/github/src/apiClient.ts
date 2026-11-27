@@ -107,4 +107,49 @@ export class EvaApiClient {
       `/v1/github/pulls/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/${input.number}`
     );
   }
+
+  async listPullRequests(input: {
+    owner: string;
+    repo: string;
+    state?: 'open' | 'closed' | 'all';
+  }): Promise<
+    Array<{
+      number: number;
+      title: string;
+      state: string;
+      user: string;
+      base: string;
+      head: string;
+      url: string;
+      draft: boolean;
+      additions?: number;
+      deletions?: number;
+      changedFiles?: number;
+    }>
+  > {
+    const state = input.state ?? 'open';
+    const body = await this.request<{ pulls: any[] }>(
+      `/v1/github/pulls/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}?state=${encodeURIComponent(state)}`
+    );
+    return body.pulls ?? [];
+  }
+
+  async listPullRequestFiles(input: {
+    owner: string;
+    repo: string;
+    number: number;
+  }): Promise<
+    Array<{
+      filename: string;
+      status: string;
+      additions: number;
+      deletions: number;
+      patch?: string;
+    }>
+  > {
+    const body = await this.request<{ files: any[] }>(
+      `/v1/github/pulls/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/${input.number}/files`
+    );
+    return body.files ?? [];
+  }
 }

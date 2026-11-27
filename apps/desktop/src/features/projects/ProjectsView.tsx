@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../store.js';
-import { Empty, Pill, relativeTime } from '../../components.js';
+import { Empty, PageHeader, Pill, relativeTime } from '../../components.js';
 
 export function ProjectsView(): JSX.Element {
   const { state, addWorkspace, selectWorkspace, inspectWorkspace, setNav } = useApp();
@@ -9,27 +9,27 @@ export function ProjectsView(): JSX.Element {
 
   return (
     <div className="page">
-      <div className="row" style={{ alignItems: 'flex-start' }}>
-        <div className="grow">
-          <h2 className="page-title">Projects</h2>
-          <p className="page-sub">
-            Eva only reads and writes inside these directories. Add a folder to grant access; nothing is uploaded.
-          </p>
-        </div>
-        <button className="primary" onClick={() => void addWorkspace()}>
-          Add project
-        </button>
-      </div>
+      <PageHeader
+        eyebrow="Local workspaces"
+        title="Projects"
+        description="Eva only reads and writes inside these approved directories. Add a repository or working folder to grant access; nothing is uploaded."
+        actions={<button className="primary" onClick={() => void addWorkspace()}>Add project</button>}
+      />
 
       {state.workspaces.length === 0 ? (
-        <Empty title="No projects yet" body="Select a local repository or working directory to get started." />
+        <Empty
+          icon="folder"
+          title="No projects yet"
+          body="Select a local repository or working directory to get started. The runtime will detect languages, test commands, and Git state."
+          action={<button className="primary" onClick={() => void addWorkspace()}>Select project</button>}
+        />
       ) : (
         <div className="col">
           {state.workspaces.map((workspace) => {
             const tasks = tasksFor(workspace.id);
             const running = tasks.filter((task) => task.status === 'running' || task.status === 'waiting_approval');
             return (
-              <div key={workspace.id} className="card">
+              <div key={workspace.id} className={`card project-card ${workspace.id === state.activeWorkspaceId ? 'active' : ''}`}>
                 <div className="row" style={{ alignItems: 'flex-start' }}>
                   <div className="grow stack">
                     <div className="row">

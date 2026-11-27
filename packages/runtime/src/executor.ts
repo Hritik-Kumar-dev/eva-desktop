@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process';
 import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile, lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { resolveInsideWorkspace } from '@eva/permissions';
+import { resolveAbsolutePath, resolveInsideWorkspace } from '@eva/permissions';
 import { EvaError, type Workspace } from '@eva/shared';
 import type { ExecOptions, ExecResult, FileStat, WorkspaceExecutor } from '@eva/tools';
 
@@ -212,6 +212,49 @@ export class LocalExecutor implements WorkspaceExecutor {
     await mkdir(path.dirname(resolved.absolutePath), { recursive: true });
     await writeFile(resolved.absolutePath, content, 'utf8');
     return { relativePath: resolved.relativePath, bytes: Buffer.byteLength(content, 'utf8') };
+  }
+
+  async readAbsoluteFile(requested: string, maxBytes = 1024 * 1024): Promise<string> {
+    const resolved = await resolveAbsolutePath(requested);
+    if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
+    const info = await stat(resolved.absolutePath);
+    if (!info.isFile()) throw new EvaError('validation', `Not a file: ${requested}`);
+    if (info.size <= maxBytes) return readFile(resolved.absolutePath, 'utf8');
+    const handle = await open(resolved.absolutePath, 'r');
+    try {
+      const buffer = Buffer.alloc(maxBytes);
+      const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+      return buffer.subarray(0, bytesRead).toString('utf8');
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async writeAbsoluteFile(requested: string, content: string): Promise<{ absolutePath: string; bytes: number }> {
+    const resolved = await resolveAbsolutePath(requested);
+    if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
+    await mkdir(path.dirname(resolved.absolutePath), { recursive: true });
+    await writeFile(resolved.absolutePath, content, 'utf8');
+    return { absolutePath: resolved.absolutePath, bytes: Buffer.byteLength(content, 'utf8') };
+  }
+
+  async restoreAbsoluteFile(requested: string, content: string | null): Promise<{ absolutePath: string }> {
+    const resolved = await resolveAbsolutePath(requested);
+    if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
+    if (content === null) {
+      await rm(resolved.absolutePath, { recursive: false, force: false });
+    } else {
+      await mkdir(path.dirname(resolved.absolutePath), { recursive: true });
+      await writeFile(resolved.absolutePath, content, 'utf8');
+    }
+    return { absolutePath: resolved.absolutePath };
+  }
+
+  async mkdir(requested: string): Promise<{ relativePath: string }> {
+    const resolved = await this.resolve(requested);
+    if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
+    await mkdir(resolved.absolutePath, { recursive: true });
+    return { relativePath: resolved.relativePath };
   }
 
   async remove(requested: string, recursive = false): Promise<void> {

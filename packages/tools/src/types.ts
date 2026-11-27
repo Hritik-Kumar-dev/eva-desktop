@@ -45,8 +45,14 @@ export interface WorkspaceExecutor {
   exec(argv: string[], options?: ExecOptions): Promise<ExecResult>;
   readFile(requested: string, maxBytes?: number): Promise<string>;
   writeFile(requested: string, content: string): Promise<{ relativePath: string; bytes: number }>;
+  /** Explicit absolute-path access, used by the approval-gated external tool. */
+  readAbsoluteFile(requested: string, maxBytes?: number): Promise<string>;
+  writeAbsoluteFile(requested: string, content: string): Promise<{ absolutePath: string; bytes: number }>;
+  /** Restore or delete a file that was explicitly created outside the workspace. */
+  restoreAbsoluteFile(requested: string, content: string | null): Promise<{ absolutePath: string }>;
   remove(requested: string, recursive?: boolean): Promise<void>;
   rename(from: string, to: string): Promise<void>;
+  mkdir(requested: string): Promise<{ relativePath: string }>;
   stat(requested: string): Promise<FileStat>;
   readdir(requested: string): Promise<Array<{ name: string; isDirectory: boolean; isSymbolicLink: boolean }>>;
 }
@@ -73,6 +79,38 @@ export interface GitHubBridge {
     mergeable: boolean | null;
     checks: Array<{ name: string; status: string; conclusion: string | null }>;
   }>;
+  listPullRequests(input: {
+    owner: string;
+    repo: string;
+    state?: 'open' | 'closed' | 'all';
+  }): Promise<
+    Array<{
+      number: number;
+      title: string;
+      state: string;
+      user: string;
+      base: string;
+      head: string;
+      url: string;
+      draft: boolean;
+      additions?: number;
+      deletions?: number;
+      changedFiles?: number;
+    }>
+  >;
+  listPullRequestFiles(input: {
+    owner: string;
+    repo: string;
+    number: number;
+  }): Promise<
+    Array<{
+      filename: string;
+      status: string;
+      additions: number;
+      deletions: number;
+      patch?: string;
+    }>
+  >;
 }
 
 export interface ToolContext {

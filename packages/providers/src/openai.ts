@@ -89,8 +89,10 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
   }
 
   async *stream(request: LlmRequest): AsyncGenerator<LlmStreamEvent> {
+    const model = request.model || this.model;
+    const reasoningModel = this.kind === 'openai' && /^(o[1-9]|gpt-5|gpt-6)/i.test(model);
     const body: Record<string, unknown> = {
-      model: request.model || this.model,
+      model,
       messages: toOpenAiMessages(request.messages),
       stream: true,
       stream_options: { include_usage: true },
@@ -101,9 +103,15 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
         function: { name: tool.name, description: tool.description, parameters: tool.parameters },
       }));
       body.tool_choice = 'auto';
+      // Some GPT-6 models default to reasoning mode in chat completions, which
+      // rejects function tools. Turning reasoning off for tool turns keeps the
+      // agent loop compatible while preserving reasoning for plain replies.
+      if (this.kind === 'openai' && /^gpt-6/i.test(model)) body.reasoning_effort = 'none';
     }
-    if (request.temperature !== undefined) body.temperature = request.temperature;
-    if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
+    if (request.temperature !== undefined && !reasoningModel) body.temperature = request.temperature;
+    if (request.maxTokens !== undefined) {
+      body[reasoningModel ? 'max_completion_tokens' : 'max_tokens'] = request.maxTokens;
+    }
 
     let response: Response;
     try {

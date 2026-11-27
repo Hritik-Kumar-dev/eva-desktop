@@ -34,6 +34,20 @@ export interface PullRequestResult {
   base: string;
 }
 
+export interface PullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  user: string;
+  base: string;
+  head: string;
+  url: string;
+  draft: boolean;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+}
+
 export interface CheckRun {
   name: string;
   status: string;
@@ -170,6 +184,66 @@ export class GitHubApp {
       defaultBranch: repo.default_branch,
       htmlUrl: repo.html_url,
     }));
+  }
+
+  async listPullRequests(
+    installationId: string,
+    input: { owner: string; repo: string; state?: 'open' | 'closed' | 'all' }
+  ): Promise<PullRequestSummary[]> {
+    const state = input.state ?? 'open';
+    const body = await this.request<
+      Array<{
+        number: number;
+        title: string;
+        state: string;
+        draft?: boolean;
+        html_url: string;
+        user?: { login?: string };
+        base?: { ref?: string };
+        head?: { ref?: string };
+        additions?: number;
+        deletions?: number;
+        changed_files?: number;
+      }>
+    >(installationId, `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls?state=${encodeURIComponent(state)}&per_page=100`);
+
+    return (body ?? []).map((pr) => ({
+      number: pr.number,
+      title: pr.title,
+      state: pr.state,
+      user: pr.user?.login ?? 'unknown',
+      base: pr.base?.ref ?? '',
+      head: pr.head?.ref ?? '',
+      url: pr.html_url,
+      draft: Boolean(pr.draft),
+      additions: pr.additions,
+      deletions: pr.deletions,
+      changedFiles: pr.changed_files,
+    }));
+  }
+
+  async listPullRequestFiles(
+    installationId: string,
+    input: { owner: string; repo: string; number: number }
+  ): Promise<
+    Array<{
+      filename: string;
+      status: string;
+      additions: number;
+      deletions: number;
+      patch?: string;
+    }>
+  > {
+    const body = await this.request<
+      Array<{
+        filename: string;
+        status: string;
+        additions: number;
+        deletions: number;
+        patch?: string;
+      }>
+    >(installationId, `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.number}/files?per_page=100`);
+    return body ?? [];
   }
 
   async getRepository(installationId: string, owner: string, repo: string): Promise<GitHubRepository> {

@@ -36,6 +36,16 @@ DATABASE_URL=postgres://eva:eva@127.0.0.1:5433/eva bun run api
 
 Or run the whole stack: `docker compose up --build`. Migrations are applied automatically on startup (`services/api/src/store/pg.ts`).
 
+### Tests
+
+The unit suite uses an in-memory store. The PostgreSQL store has a separate regression test for reloading OAuth state; point it at a disposable database:
+
+```bash
+EVA_TEST_DATABASE_URL=postgres://eva:eva@127.0.0.1:5433/eva bun test services/api/src/store/pg.test.ts
+```
+
+The test is skipped when `EVA_TEST_DATABASE_URL` is not set.
+
 ## Routes
 
 | Method | Path | Purpose |

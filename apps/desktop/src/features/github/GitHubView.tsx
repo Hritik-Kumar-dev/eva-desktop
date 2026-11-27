@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../store.js';
-import { Empty, Field, Pill } from '../../components.js';
+import { BrandMark, Icon } from '../../components/Icon.js';
+import { Empty, Field, PageHeader, Pill } from '../../components.js';
 import { rpc } from '../../services/ipc.js';
 
 interface Repository {
@@ -39,6 +40,14 @@ export function GitHubView(): JSX.Element {
     }
   };
 
+  useEffect(() => {
+    if (state.auth.authenticated && repositories.length === 0 && !reposBusy) void load();
+  }, [state.auth.authenticated]);
+
+  useEffect(() => {
+    if (state.auth.authenticated && state.notice?.includes('GitHub App connected')) void load();
+  }, [state.notice]);
+
   const checkPr = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!state.activeWorkspaceId) {
@@ -69,19 +78,22 @@ export function GitHubView(): JSX.Element {
   if (!state.auth.authenticated) {
     return (
       <div className="page narrow">
-        <h2 className="page-title">GitHub</h2>
-        <p className="page-sub">
-          Signing in with GitHub creates your Eva account. The Eva GitHub App is separate and is installed with
-          read/write access to only the repositories you choose.
-        </p>
-        <div className="card">
-          <div className="card-title">Account</div>
-          <p className="muted">
-            Eva authenticates you with GitHub OAuth. Your password never touches Eva, and the desktop never holds
-            the GitHub App private key.
+        <div className="connect-card">
+          <BrandMark size="large" />
+          <div className="eyebrow">GitHub integration</div>
+          <h2 className="page-title">Connect GitHub to EVA</h2>
+          <p className="page-sub">
+            GitHub sign-in creates your EVA account. The EVA GitHub App is installed separately, with access only
+            to the repositories you choose.
           </p>
-          <button className="primary" onClick={() => void beginAuth()} disabled={state.authBusy}>
+          <div className="connect-points">
+            <div><Icon name="shield" size={14} /><span>OAuth only. Your GitHub password never touches EVA.</span></div>
+            <div><Icon name="git-branch" size={14} /><span>Install the App once, then select repositories.</span></div>
+            <div><Icon name="shield" size={14} /><span>The App private key stays on the EVA API server.</span></div>
+          </div>
+          <button className="primary connect-action" onClick={() => void beginAuth()} disabled={state.authBusy}>
             {state.authBusy ? 'Waiting for GitHub…' : 'Continue with GitHub'}
+            <Icon name="external" size={13} />
           </button>
         </div>
       </div>
@@ -90,43 +102,52 @@ export function GitHubView(): JSX.Element {
 
   return (
     <div className="page">
-      <h2 className="page-title">GitHub</h2>
-      <p className="page-sub">
-        Remote operations go through the Eva API and a short-lived GitHub App installation token. Local git uses
-        your existing credentials.
-      </p>
+      <PageHeader
+        eyebrow="Source & review"
+        title="GitHub"
+        description="Remote operations use the EVA API and a short-lived GitHub App installation token. Local git keeps using your existing credentials."
+      />
 
-      <div className="card">
+      <div className="card account-card">
         <div className="row">
+          <div className="account-avatar large">{state.auth.user?.login?.slice(0, 2).toUpperCase() ?? 'GH'}</div>
           <div className="grow">
-            <div className="card-title" style={{ margin: 0 }}>Account</div>
-            <div className="muted">
-              Signed in as <strong>{state.auth.user?.login}</strong>
-              {state.auth.offline ? ' · offline (cached session)' : ''}
+            <div className="card-title" style={{ margin: 0 }}>{state.auth.user?.login}</div>
+            <div className="hint">
+              Connected via GitHub{state.auth.offline ? ' · offline (cached session)' : ''}
             </div>
           </div>
-          <button onClick={() => void logout()}>Sign out</button>
+          <Pill tone={state.auth.offline ? 'warn' : 'ok'}>{state.auth.offline ? 'cached' : 'connected'}</Pill>
+          <button className="ghost" onClick={() => void logout()}>Sign out</button>
         </div>
         <div className="divider" />
-        <div className="row wrap">
+        <div className="github-actions">
           <button className="primary" onClick={() => void installGitHubApp()}>
-            Install Eva GitHub App
+            <Icon name="github" size={13} /> Install EVA GitHub App
           </button>
           <button onClick={() => void load()} disabled={reposBusy}>
-            {reposBusy ? 'Loading…' : 'Load repositories'}
+            {reposBusy ? <span className="spinner small" /> : <Icon name="refresh" size={13} />}
+            {reposBusy ? 'Loading repositories' : 'Refresh repositories'}
           </button>
-          <span className="hint">
-            Permissions requested: repository metadata, contents, pull requests. Choose the repositories during
-            installation.
+          <span className="hint grow">
+            Repository metadata, contents, pull requests. You choose which repositories the App can access.
           </span>
         </div>
-        {reposError ? <div className="hint" style={{ color: 'var(--danger)', marginTop: 8 }}>{reposError}</div> : null}
+        {reposError ? <div className="panel-error" style={{ margin: '9px 0 0' }}>{reposError}</div> : null}
       </div>
 
       <div className="card">
-        <div className="card-title">Connected repositories</div>
+        <div className="card-title row">
+          <span className="grow">Connected repositories</span>
+          {repositories.length > 0 ? <Pill>{repositories.length}</Pill> : null}
+        </div>
         {repositories.length === 0 ? (
-          <Empty title="No repositories loaded" body="Install the App, then load the repositories it can access." />
+          <Empty
+            icon="github"
+            title={reposBusy ? 'Loading repositories' : 'No repositories loaded'}
+            body="Install the EVA GitHub App, then refresh. The App's installation lets EVA read and write only the repositories you grant."
+            action={<button onClick={() => void installGitHubApp()}>Install GitHub App</button>}
+          />
         ) : (
           <table className="plain">
             <thead>
@@ -179,7 +200,7 @@ export function GitHubView(): JSX.Element {
             Eva in Chat after pushing a branch, which requires approval.
           </span>
         </form>
-        {prError ? <div className="hint" style={{ color: 'var(--danger)', marginTop: 8 }}>{prError}</div> : null}
+        {prError ? <div className="panel-error" style={{ margin: '9px 0 0' }}>{prError}</div> : null}
         {pr ? (
           <div className="stack" style={{ marginTop: 12 }}>
             <div className="row">

@@ -381,6 +381,36 @@ export function createApiHandler(deps: ApiDeps) {
       return json(pr);
     }
 
+    const prListMatch = pathname.match(/^\/v1\/github\/pulls\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+    if (prListMatch && request.method === 'GET') {
+      const { user } = await authenticate(request);
+      const installation = await installationFor(user);
+      const [, owner, repo] = prListMatch;
+      await github.verifyRepositoryAccess(installation.installationId, owner!, repo!);
+      const state = new URL(request.url).searchParams.get('state') ?? 'open';
+      const safeState = state === 'closed' || state === 'all' ? state : 'open';
+      const pulls = await github.listPullRequests(installation.installationId, {
+        owner: owner!,
+        repo: repo!,
+        state: safeState,
+      });
+      return json({ pulls });
+    }
+
+    const prFilesMatch = pathname.match(/^\/v1\/github\/pulls\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(\d+)\/files$/);
+    if (prFilesMatch && request.method === 'GET') {
+      const { user } = await authenticate(request);
+      const installation = await installationFor(user);
+      const [, owner, repo, number] = prFilesMatch;
+      await github.verifyRepositoryAccess(installation.installationId, owner!, repo!);
+      const files = await github.listPullRequestFiles(installation.installationId, {
+        owner: owner!,
+        repo: repo!,
+        number: Number(number),
+      });
+      return json({ files });
+    }
+
     const prMatch = pathname.match(/^\/v1\/github\/pulls\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(\d+)$/);
     if (prMatch && request.method === 'GET') {
       const { user } = await authenticate(request);

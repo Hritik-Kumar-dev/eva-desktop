@@ -12,7 +12,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -39,6 +39,7 @@ struct Shared {
     restarts: AtomicU32,
     shutting_down: AtomicBool,
     detail: Mutex<String>,
+    seen_deep_links: Mutex<HashSet<String>>,
 }
 
 impl Shared {
@@ -299,6 +300,71 @@ fn route_frame(app: &AppHandle, shared: &Shared, frame: Value) {
     }
 }
 
+/// Deliver an `eva://` URL to the right consumer. Authentication callbacks go
+/// to the runtime; GitHub App installation callbacks are only a UI notification.
+/// URLs are de-duplicated because the single-instance plugin and the deep-link
+/// plugin can both report the same cold-start argument.
+async fn deliver_deep_link(app: AppHandle, shared: Arc<Shared>, url: tauri::Url) {
+    let key = url.to_string();
+    if let Ok(mut seen) = shared.seen_deep_links.lock() {
+        if !seen.insert(key) {
+            return;
+        }
+    }
+
+    let host = url.host_str().unwrap_or_default();
+    let path = url.path();
+
+    if host == "github" && path == "/connected" {
+        let installation = url
+            .query_pairs()
+            .find(|(key, _)| key == "installation_id")
+            .map(|(_, value)| value.to_string())
+            .unwrap_or_default();
+        let _ = app.emit(
+            "eva://event",
+            json!({ "type": "github.connected", "installationId": installation }),
+        );
+        return;
+    }
+
+    if host != "auth" || path != "/callback" {
+        return;
+    }
+
+    // A cold start or a runtime restart can race the callback. Wait for the
+    // sidecar instead of dropping the authorization code on the floor.
+    for _ in 0..120 {
+        if shared.running.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    if !shared.running.load(Ordering::SeqCst) {
+        let _ = app.emit(
+            "eva://event",
+            json!({
+                "type": "runtime.error",
+                "code": "auth_failed",
+                "message": "The local runtime did not start in time to complete GitHub sign-in. Try again."
+            }),
+        );
+        return;
+    }
+
+    if let Err(error) = rpc(&shared, "auth.complete", json!({ "url": url.to_string() })).await {
+        let _ = app.emit(
+            "eva://event",
+            json!({
+                "type": "runtime.error",
+                "code": "auth_failed",
+                "message": error
+            }),
+        );
+    }
+}
+
 async fn rpc(shared: &Arc<Shared>, method: &str, params: Value) -> Result<Value, String> {
     if !shared.running.load(Ordering::SeqCst) {
         return Err("The Eva runtime is not running".to_string());
@@ -377,7 +443,25 @@ fn main() {
     tauri::Builder::default()
         // Must be registered first: on Linux the OS launches a second process for
         // eva:// URLs and this forwards the URL to the running instance.
-        .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // With the `deep-link` feature the plugin also forwards these, but
+            // schemes registered at runtime are not always known to it yet.
+            let Some(state) = app.try_state::<RuntimeState>() else {
+                return;
+            };
+            let shared = state.shared.clone();
+            for arg in argv {
+                if let Ok(url) = tauri::Url::parse(&arg) {
+                    if url.scheme() == "eva" {
+                        tauri::async_runtime::spawn(deliver_deep_link(
+                            app.clone(),
+                            shared.clone(),
+                            url,
+                        ));
+                    }
+                }
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -386,6 +470,15 @@ fn main() {
             app.manage(RuntimeState {
                 shared: shared.clone(),
             });
+
+            // Development builds and AppImages have no install-time desktop
+            // entry, so register `eva://` for this executable now.
+            #[cfg(any(target_os = "linux", windows))]
+            {
+                if let Err(error) = app.deep_link().register_all() {
+                    eprintln!("[eva] deep link registration failed: {error}");
+                }
+            }
 
             let handle = app.handle().clone();
             let startup_shared = shared.clone();
@@ -406,25 +499,31 @@ fn main() {
             let deep_link_handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 let handle = deep_link_handle.clone();
-                let urls = event.urls();
-                for url in urls {
-                    let handle = handle.clone();
-                    let state = handle.state::<RuntimeState>();
-                    let shared = state.shared.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(error) =
-                            rpc(&shared, "auth.complete", json!({ "url": url.to_string() })).await
-                        {
-                            let _ = handle.emit(
-                                "eva://event",
-                                json!({
-                                    "type": "runtime.error",
-                                    "code": "auth_failed",
-                                    "message": error
-                                }),
-                            );
-                        }
-                    });
+                let state = handle.state::<RuntimeState>();
+                let shared = state.shared.clone();
+                for url in event.urls() {
+                    tauri::async_runtime::spawn(deliver_deep_link(
+                        handle.clone(),
+                        shared.clone(),
+                        url,
+                    ));
+                }
+            });
+
+            // The URL that launched a cold start is not delivered through
+            // `on_open_url`; pick it up once the runtime is on its way.
+            let current_handle = app.handle().clone();
+            let current_shared = shared.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(Some(urls)) = current_handle.deep_link().get_current() {
+                    for url in urls {
+                        deliver_deep_link(
+                            current_handle.clone(),
+                            current_shared.clone(),
+                            url,
+                        )
+                        .await;
+                    }
                 }
             });
 

@@ -47,6 +47,31 @@ class FakeGitHub implements GitHubService {
       checks: [{ name: 'ci', status: 'completed', conclusion: 'success' }],
     };
   }
+  async listPullRequests() {
+    return [
+      {
+        number: 7,
+        title: 'Test PR',
+        state: 'open',
+        user: 'octocat',
+        base: 'main',
+        head: 'feature',
+        url: 'https://github.com/octocat/hello/pull/7',
+        draft: false,
+      },
+    ];
+  }
+  async listPullRequestFiles() {
+    return [
+      {
+        filename: 'src/index.ts',
+        status: 'modified',
+        additions: 2,
+        deletions: 1,
+        patch: '@@ -1,1 +1,2 @@\n-old\n+new',
+      },
+    ];
+  }
   async verifyRepositoryAccess() {}
 }
 

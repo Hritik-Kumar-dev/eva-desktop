@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { TaskEventRecord } from '@eva/shared';
 import { useApp } from '../../store.js';
-import { Empty, Pill, relativeTime } from '../../components.js';
+import { Empty, PageHeader, Pill, relativeTime } from '../../components.js';
 import { rpc } from '../../services/ipc.js';
 
 export function TasksView(): JSX.Element {
@@ -32,19 +32,22 @@ export function TasksView(): JSX.Element {
 
   return (
     <div className="page">
-      <div className="row" style={{ alignItems: 'flex-start' }}>
-        <div className="grow">
-          <h2 className="page-title">Tasks</h2>
-          <p className="page-sub">Every request is journaled with tool calls, approvals and verification evidence.</p>
-        </div>
-        <button onClick={() => void refreshTasks()}>Refresh</button>
-      </div>
+      <PageHeader
+        eyebrow="Execution journal"
+        title="Task history"
+        description="Every request is journaled with tool calls, approvals, changed files, and verification evidence."
+        actions={<button onClick={() => void refreshTasks()}>Refresh</button>}
+      />
 
       {state.tasks.length === 0 ? (
-        <Empty title="No tasks yet" body="Send a request from Chat and its execution history will appear here." />
+        <Empty
+          icon="history"
+          title="No tasks yet"
+          body="Send a request from Chat and its execution history will appear here. Tasks retain their goal, status, and verification result."
+        />
       ) : (
-        <div className="col">
-          <div className="list">
+        <div className="tasks-layout">
+          <div className="list tasks-list">
             {state.tasks.map((item) => (
               <button
                 key={item.id}
@@ -76,8 +79,26 @@ export function TasksView(): JSX.Element {
           </div>
 
           {task ? (
-            <div className="card">
-              <div className="card-title">Task detail</div>
+            <div className="card task-detail">
+              <div className="task-detail-head">
+                <div>
+                  <div className="eyebrow">Task detail</div>
+                  <div className="task-detail-goal">{task.goal}</div>
+                </div>
+                <Pill
+                  tone={
+                    task.status === 'completed'
+                      ? 'ok'
+                      : task.status === 'failed'
+                        ? 'bad'
+                        : task.status === 'unverified'
+                          ? 'warn'
+                          : 'default'
+                  }
+                >
+                  {task.status}
+                </Pill>
+              </div>
               <div className="stack">
                 <div className="mono faint" style={{ fontSize: 11 }}>{task.id}</div>
                 {task.summary ? <div className="muted">{task.summary}</div> : null}
@@ -96,12 +117,15 @@ export function TasksView(): JSX.Element {
               </div>
 
               <div className="divider" />
-              <div className="label" style={{ marginBottom: 8 }}>Events</div>
+              <div className="task-events-head">
+                <div className="label">Events</div>
+                <span className="pill">{events.length}</span>
+              </div>
               {error ? <div style={{ color: 'var(--danger)' }}>{error}</div> : null}
               {events.length === 0 ? (
                 <div className="hint">No events recorded.</div>
               ) : (
-                <table className="plain">
+                <table className="plain task-events">
                   <thead>
                     <tr>
                       <th>Time</th>

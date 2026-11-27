@@ -137,12 +137,18 @@ export class PgStore implements ApiStore {
   }
 
   async saveOAuthState(input: { state: string; codeChallenge: string; redirectUri: string; expiresAt: number }): Promise<void> {
-    await this.pool.query('INSERT INTO oauth_states (state, code_challenge, redirect_uri, expires_at) VALUES ($1, $2, $3, $4)', [
-      input.state,
-      input.codeChallenge,
-      input.redirectUri,
-      input.expiresAt,
-    ]);
+    // Reloading the start URL must not fail with a duplicate state; refresh the
+    // PKCE challenge and expiry while clearing any partial callback association.
+    await this.pool.query(
+      `INSERT INTO oauth_states (state, code_challenge, redirect_uri, expires_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (state) DO UPDATE SET
+         code_challenge = excluded.code_challenge,
+         redirect_uri = excluded.redirect_uri,
+         expires_at = excluded.expires_at,
+         user_id = NULL`,
+      [input.state, input.codeChallenge, input.redirectUri, input.expiresAt]
+    );
   }
 
   async getOAuthState(state: string) {

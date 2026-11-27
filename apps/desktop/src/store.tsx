@@ -18,6 +18,7 @@ import type {
   Workspace,
 } from '@eva/shared';
 import type { ChatMessageRecord } from '@eva/shared';
+import { isQuickChatWorkspace } from './workspaces.js';
 import {
   isTauri,
   onEvaEvent,
@@ -28,7 +29,7 @@ import {
   type RuntimeStatus,
 } from './services/ipc.js';
 
-export type Nav = 'chat' | 'projects' | 'github' | 'tasks' | 'settings';
+export type Nav = 'chat' | 'projects' | 'github' | 'tasks' | 'settings' | 'changes' | 'files' | 'source-control' | 'pull-requests';
 
 export interface ActivityItem {
   callId: string;
@@ -36,7 +37,20 @@ export interface ActivityItem {
   category: string;
   status: 'running' | 'ok' | 'failed';
   detail?: string;
+  durationMs?: number;
+  output?: string;
   at: number;
+}
+
+export interface FileChange {
+  id: string;
+  taskId: string;
+  path: string;
+  operation: 'create' | 'update' | 'delete';
+  before: string | null;
+  after: string | null;
+  diff: string;
+  status: 'pending' | 'accepted' | 'rejected';
 }
 
 export interface Settings {
@@ -59,7 +73,9 @@ interface State {
   auth: AuthState;
   authBusy: boolean;
   workspaces: Workspace[];
+  quickWorkspace?: Workspace;
   activeWorkspaceId?: string;
+  focusFile?: { workspaceId: string; path: string; nonce: number };
   providers: ProviderSummary[];
   settings?: Settings;
   tasks: TaskRecord[];
@@ -71,6 +87,10 @@ interface State {
   busy: boolean;
   approvals: ApprovalView[];
   activity: ActivityItem[];
+  fileChanges: FileChange[];
+  runStatus: 'idle' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+  runSummary?: string;
+  progress?: string;
   model?: { model: string; providerId: string; reason: string };
 }
 
@@ -89,6 +109,8 @@ const initialState: State = {
   busy: false,
   approvals: [],
   activity: [],
+  fileChanges: [],
+  runStatus: 'idle',
 };
 
 type Action =
@@ -110,6 +132,9 @@ function reducer(state: State, action: Action): State {
         streaming: '',
         activity: [],
         busy: true,
+        runStatus: 'running',
+        runSummary: undefined,
+        progress: 'Starting task',
         messages: [
           ...state.messages,
           {
@@ -122,7 +147,17 @@ function reducer(state: State, action: Action): State {
         ],
       };
     case 'reset-conversation':
-      return { ...state, conversationId: undefined, messages: [], streaming: '', activity: [], busy: false };
+      return {
+        ...state,
+        conversationId: undefined,
+        messages: [],
+        streaming: '',
+        activity: [],
+        busy: false,
+        runStatus: 'idle',
+        runSummary: undefined,
+        progress: undefined,
+      };
     case 'event':
       return applyEvent(state, action.event);
     default:
@@ -156,11 +191,16 @@ function applyEvent(state: State, event: EvaEvent): State {
         activeTaskId: event.taskId,
         conversationId: event.conversationId,
         activity: [],
+        fileChanges: [],
         streaming: '',
+        runStatus: 'running',
+        runSummary: undefined,
+        progress: 'Preparing workspace',
       };
     case 'tool.started':
       return {
         ...state,
+        progress: `Running ${event.name.replace(/_/g, ' ')}`,
         activity: [
           ...state.activity,
           {
@@ -172,10 +212,23 @@ function applyEvent(state: State, event: EvaEvent): State {
           },
         ],
       };
+    case 'tool.output':
+      return {
+        ...state,
+        activity: state.activity.map((item) =>
+          item.callId === event.callId
+            ? {
+                ...item,
+                output: `${item.output ?? ''}${event.stream === 'stderr' ? '[stderr] ' : ''}${event.chunk}`.slice(-12_000),
+              }
+            : item
+        ),
+      };
     case 'tool.completed':
     case 'tool.failed':
       return {
         ...state,
+        progress: `Finished ${event.name.replace(/_/g, ' ')}`,
         activity: state.activity.map((item) =>
           item.callId === event.callId
             ? {
@@ -185,6 +238,7 @@ function applyEvent(state: State, event: EvaEvent): State {
                   event.type === 'tool.completed'
                     ? event.preview
                     : `${event.code}: ${event.message}`,
+                ...(event.type === 'tool.completed' ? { durationMs: event.durationMs } : {}),
               }
             : item
         ),
@@ -195,9 +249,19 @@ function applyEvent(state: State, event: EvaEvent): State {
         model: { model: event.model, providerId: event.providerId, reason: event.reason },
       };
     case 'approval.required':
-      return { ...state, approvals: [...state.approvals.filter((a) => a.id !== event.approval.id), event.approval] };
+      return {
+        ...state,
+        runStatus: 'waiting',
+        progress: 'Waiting for approval',
+        approvals: [...state.approvals.filter((a) => a.id !== event.approval.id), event.approval],
+      };
     case 'approval.resolved':
-      return { ...state, approvals: state.approvals.filter((a) => a.id !== event.approvalId) };
+      return {
+        ...state,
+        runStatus: 'running',
+        progress: event.granted ? 'Approval granted' : 'Approval denied',
+        approvals: state.approvals.filter((a) => a.id !== event.approvalId),
+      };
     case 'task.completed':
     case 'task.failed':
     case 'task.cancelled':
@@ -205,6 +269,15 @@ function applyEvent(state: State, event: EvaEvent): State {
         ...state,
         busy: false,
         streaming: '',
+        runStatus:
+          event.type === 'task.completed' ? 'completed' : event.type === 'task.failed' ? 'failed' : 'cancelled',
+        runSummary:
+          event.type === 'task.completed'
+            ? event.summary
+            : event.type === 'task.failed'
+              ? event.message
+              : 'Task cancelled',
+        progress: undefined,
         approvals: state.approvals.filter((a) => a.taskId !== event.taskId),
         tasks: state.tasks.map((task) =>
           task.id === event.taskId
@@ -226,16 +299,41 @@ function applyEvent(state: State, event: EvaEvent): State {
         ),
       };
     case 'workspace.updated':
+      if (isQuickChatWorkspace(event.workspace, state.runtime?.dataDir)) {
+        return { ...state, quickWorkspace: event.workspace };
+      }
       return {
         ...state,
         workspaces: [event.workspace, ...state.workspaces.filter((w) => w.id !== event.workspace.id)],
       };
     case 'auth.state':
       return { ...state, auth: event.state, authBusy: false };
+    case 'github.connected':
+      return {
+        ...state,
+        notice: 'GitHub App connected. Reload repositories to see the new installation.',
+      };
     case 'runtime.error':
       return { ...state, error: event.message };
     case 'task.progress':
-      return state;
+      return { ...state, progress: event.message };
+    case 'file.changed':
+      return {
+        ...state,
+        fileChanges: [
+          ...state.fileChanges,
+          {
+            id: `${event.taskId}:${event.path}:${state.fileChanges.length}`,
+            taskId: event.taskId,
+            path: event.path,
+            operation: event.operation,
+            before: event.before,
+            after: event.after,
+            diff: event.diff,
+            status: 'pending',
+          },
+        ],
+      };
     default:
       return state;
   }
@@ -245,10 +343,14 @@ interface Store {
   state: State;
   setNav: (nav: Nav) => void;
   clearMessages: () => void;
+  startQuickChat: () => Promise<void>;
+  openFile: (workspaceId: string, path: string) => void;
   dismiss: () => void;
   send: (content: string) => Promise<void>;
   cancel: () => Promise<void>;
   respondApproval: (approvalId: string, granted: boolean) => Promise<void>;
+  acceptFileChange: (id: string) => void;
+  rejectFileChange: (id: string) => Promise<void>;
   addWorkspace: () => Promise<Workspace | null>;
   selectWorkspace: (id: string) => Promise<void>;
   inspectWorkspace: (id: string) => Promise<void>;
@@ -315,8 +417,19 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           rpc('auth.status'),
         ]);
 
+      const quickWorkspace = workspaceList.workspaces.find((workspace: Workspace) =>
+        isQuickChatWorkspace(workspace, hello.dataDir)
+      );
+      const projects = workspaceList.workspaces.filter(
+        (workspace: Workspace) => workspace.id !== quickWorkspace?.id
+      );
+      const requestedActive = settings.activeWorkspaceId ?? undefined;
       const activeWorkspaceId =
-        settings.activeWorkspaceId ?? workspaceList.workspaces[0]?.id ?? undefined;
+        requestedActive === quickWorkspace?.id
+          ? quickWorkspace.id
+          : projects.some((workspace: Workspace) => workspace.id === requestedActive)
+            ? requestedActive
+            : projects[0]?.id;
 
       dispatch({
         type: 'patch',
@@ -324,16 +437,20 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           booting: false,
           status,
           runtime: hello,
-          workspaces: workspaceList.workspaces,
+          workspaces: projects,
+          quickWorkspace,
+          activeWorkspaceId,
           providers: providerList.providers,
           tasks: taskList.tasks,
           conversations: conversationList.conversations,
           settings,
           auth: auth.authenticated ? auth : { authenticated: false },
-          activeWorkspaceId,
           // A restarted runtime has no in-flight task; never leave the UI spinning.
           busy: false,
           streaming: '',
+          runStatus: 'idle',
+          runSummary: undefined,
+          progress: undefined,
         },
       });
 
@@ -406,6 +523,39 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
       state,
       setNav: (nav) => dispatch({ type: 'patch', patch: { nav } }),
       clearMessages: () => dispatch({ type: 'reset-conversation' }),
+      startQuickChat: async () => {
+        try {
+          const workspace = await rpc('workspace.quickChat');
+          dispatch({
+            type: 'patch',
+            patch: {
+              quickWorkspace: workspace,
+              workspaces: stateRef.current.workspaces.filter((item) => item.id !== workspace.id),
+              activeWorkspaceId: workspace.id,
+              nav: 'chat',
+              activeTaskId: undefined,
+              conversationId: undefined,
+              messages: [],
+              streaming: '',
+              activity: [],
+              fileChanges: [],
+              approvals: [],
+              runStatus: 'idle',
+              runSummary: undefined,
+              progress: undefined,
+              focusFile: undefined,
+            },
+          });
+        } catch (error) {
+          setError(error);
+        }
+      },
+      openFile: (workspaceId, path) => {
+        dispatch({
+          type: 'patch',
+          patch: { nav: 'files', focusFile: { workspaceId, path, nonce: Date.now() } },
+        });
+      },
       dismiss: () => dispatch({ type: 'clear-error' }),
 
       send: async (content) => {
@@ -430,7 +580,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
             .then((list) => dispatch({ type: 'patch', patch: { conversations: list.conversations } }))
             .catch(() => undefined);
         } catch (error) {
-          dispatch({ type: 'patch', patch: { busy: false } });
+          dispatch({
+            type: 'patch',
+            patch: {
+              busy: false,
+              runStatus: 'failed',
+              runSummary: error instanceof Error ? error.message : String(error),
+              progress: undefined,
+            },
+          });
           setError(error);
         }
       },
@@ -457,6 +615,37 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         }
       },
 
+      acceptFileChange: (id) => {
+        dispatch({
+          type: 'patch',
+          patch: {
+            fileChanges: stateRef.current.fileChanges.map((change) =>
+              change.id === id ? { ...change, status: 'accepted' } : change
+            ),
+          },
+        });
+      },
+
+      rejectFileChange: async (id) => {
+        const change = stateRef.current.fileChanges.find((item) => item.id === id);
+        if (!change) return;
+        const workspaceId = stateRef.current.activeWorkspaceId;
+        if (!workspaceId) return;
+        try {
+          await rpc('file.restore', { workspaceId, path: change.path, content: change.before });
+          dispatch({
+            type: 'patch',
+            patch: {
+              fileChanges: stateRef.current.fileChanges.map((item) =>
+                item.id === id ? { ...item, status: 'rejected' } : item
+              ),
+            },
+          });
+        } catch (error) {
+          setError(error);
+        }
+      },
+
       addWorkspace: async () => {
         try {
           const path = await pickDirectory();
@@ -467,6 +656,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
             patch: {
               workspaces: [workspace, ...stateRef.current.workspaces.filter((w) => w.id !== workspace.id)],
               activeWorkspaceId: workspace.id,
+              fileChanges: [],
             },
           });
           return workspace;
@@ -487,6 +677,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
               messages: [],
               streaming: '',
               activity: [],
+              fileChanges: [],
+              runStatus: 'idle',
+              runSummary: undefined,
+              progress: undefined,
             },
           });
         } catch (error) {
@@ -630,6 +824,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
               streaming: '',
               activity: [],
               nav: 'chat',
+              runStatus: 'idle',
+              runSummary: undefined,
+              progress: undefined,
             },
           });
         } catch (error) {

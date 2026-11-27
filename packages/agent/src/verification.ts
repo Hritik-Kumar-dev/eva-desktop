@@ -24,6 +24,7 @@ export interface CompletionCheckResult {
 
 export const CONTENT_MUTATING_TOOLS = [
   'write_file',
+  'write_absolute_file',
   'apply_patch',
   'delete_file',
   'rename_file',

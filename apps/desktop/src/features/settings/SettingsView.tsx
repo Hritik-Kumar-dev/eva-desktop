@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import type { AutonomyPreset } from '@eva/shared';
 import { useApp } from '../../store.js';
-import { Field, Pill } from '../../components.js';
+import { Field, PageHeader, Pill } from '../../components.js';
 import { ProviderForm } from './ProviderForm.js';
+import { selectableChatModels } from '../../models.js';
 
 export function SettingsView(): JSX.Element {
   const {
@@ -25,7 +26,10 @@ export function SettingsView(): JSX.Element {
   });
 
   const options = state.providers.flatMap((provider) =>
-    provider.models.map((model) => ({ value: `${provider.id}::${model}`, label: `${provider.label} · ${model}` }))
+    selectableChatModels(provider.models).map((model) => ({
+      value: `${provider.id}::${model}`,
+      label: `${provider.label} · ${model}`,
+    }))
   );
 
   const saveRoles = async () => {
@@ -40,8 +44,11 @@ export function SettingsView(): JSX.Element {
 
   return (
     <div className="page">
-      <h2 className="page-title">Settings</h2>
-      <p className="page-sub">Everything here is local. Credentials live in the Linux keyring.</p>
+      <PageHeader
+        eyebrow="Preferences"
+        title="Settings"
+        description="Providers, model routing, autonomy, and account controls. Credentials stay in the Linux keyring; source code never leaves this machine."
+      />
 
       <div className="card">
         <div className="card-title">Account</div>
@@ -72,7 +79,7 @@ export function SettingsView(): JSX.Element {
         ) : (
           <div className="col" style={{ marginBottom: 14 }}>
             {state.providers.map((provider) => (
-              <div key={provider.id} className="row wrap" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+              <div key={provider.id} className="provider-row">
                 <div className="grow stack">
                   <div className="row">
                     <strong>{provider.label}</strong>
@@ -138,8 +145,8 @@ export function SettingsView(): JSX.Element {
       <div className="card">
         <div className="card-title">Model roles</div>
         <p className="hint" style={{ marginTop: 0 }}>
-          Routing is deterministic and shown in Chat. Requests are never sent to a cloud provider when cloud access
-          is disabled below.
+          Choose the provider and model used for coding, fast tasks, and image understanding. The active coding
+          model is also available in the Chat composer. Cloud requests stay disabled when cloud access is off below.
         </p>
         <div className="col">
           {(['main', 'fast', 'vision'] as const).map((role) => (
@@ -160,11 +167,11 @@ export function SettingsView(): JSX.Element {
               </select>
             </Field>
           ))}
-          <div className="row">
+          <div className="row wrap">
             <button className="primary" onClick={() => void saveRoles()}>
               Save roles
             </button>
-            <span className="hint">A single model may serve every role.</span>
+            <span className="hint">A single model may serve every role. Add and test a provider above if the list is empty.</span>
           </div>
         </div>
       </div>

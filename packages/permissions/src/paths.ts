@@ -140,6 +140,45 @@ export async function resolveInsideWorkspace(
   return { ok: true, absolutePath: resolved, relativePath: relative.split(path.sep).join('/') };
 }
 
+/**
+ * Resolve an absolute path that the user explicitly asked Eva to create. The
+ * project boundary does not apply, but sensitive paths and symlink escapes do.
+ */
+export async function resolveAbsolutePath(requested: string): Promise<BoundaryResult> {
+  if (!requested || requested.includes('\0')) {
+    return { ok: false, code: 'invalid_path', reason: 'Path is empty or contains a null byte' };
+  }
+  if (!path.isAbsolute(requested)) {
+    return { ok: false, code: 'invalid_path', reason: 'Path must be absolute' };
+  }
+
+  const absolute = path.normalize(requested);
+  const ancestor = await nearestExistingAncestor(absolute);
+  let ancestorReal: string;
+  try {
+    ancestorReal = await realpath(ancestor);
+  } catch {
+    return { ok: false, code: 'invalid_path', reason: `Cannot resolve path: ${requested}` };
+  }
+
+  const remainder = path.relative(ancestor, absolute);
+  const resolved = remainder ? path.join(ancestorReal, remainder) : ancestorReal;
+
+  if (isSensitivePath(resolved)) {
+    return {
+      ok: false,
+      code: 'sensitive_path',
+      reason: `Access to a protected path is denied: ${requested}`,
+    };
+  }
+
+  return {
+    ok: true,
+    absolutePath: resolved,
+    relativePath: path.basename(resolved),
+  };
+}
+
 /** Relative display path for a resolved absolute path inside a workspace. */
 export function relativeToWorkspace(workspaceRoot: string, absolutePath: string): string {
   const relative = path.relative(workspaceRoot, absolutePath);

@@ -68,6 +68,24 @@ describe('openai-compatible adapter', () => {
     expect(captured?.body.stream).toBe(true);
   });
 
+  test('uses reasoning-safe parameters for GPT-6 tool turns', async () => {
+    let captured: any;
+    const adapter = new OpenAiCompatibleAdapter('openai', 'gpt-6-luna', {
+      apiKey: 'sk-test',
+      fetch: fakeFetch((_url, init) => {
+        captured = JSON.parse(String(init?.body));
+        return sseResponse(['data: [DONE]\n\n']);
+      }),
+    });
+    await collectStream(
+      adapter.stream({ ...request, model: 'gpt-6-luna', maxTokens: 128, temperature: 0.2 })
+    );
+    expect(captured.max_completion_tokens).toBe(128);
+    expect(captured.max_tokens).toBeUndefined();
+    expect(captured.reasoning_effort).toBe('none');
+    expect(captured.temperature).toBeUndefined();
+  });
+
   test('maps 401 to auth_invalid and includes no key in the message', async () => {
     const adapter = new OpenAiCompatibleAdapter('openai', 'test-model', {
       apiKey: 'sk-super-secret-key',

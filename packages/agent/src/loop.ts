@@ -57,6 +57,7 @@ export type AgentEvent =
       summary: string;
       durationMs: number;
       errorCode?: string;
+      result?: ToolResult;
     }
   | { type: 'verification'; result: CompletionCheckResult; attempt: number };
 
@@ -311,6 +312,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
           summary: result.summary,
           durationMs: 0,
           errorCode: 'tool_failed',
+          result,
         });
         continue;
       }
@@ -398,6 +400,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
           summary: result.summary,
           durationMs: Date.now() - startedAt,
           errorCode: 'approval_denied',
+          result,
         });
         continue;
       }
@@ -428,6 +431,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
         summary: result.summary,
         durationMs: Date.now() - startedAt,
         ...(result.error ? { errorCode: result.error.code } : {}),
+        result,
       });
     }
   }

@@ -160,6 +160,7 @@ export const paramsSchemas = {
   'runtime.health': empty,
 
   'workspace.add': z.object({ path: z.string().min(1), name: z.string().min(1).optional() }).strict(),
+  'workspace.quickChat': empty,
   'workspace.list': empty,
   'workspace.inspect': z.object({ workspaceId: z.string() }).strict(),
   'workspace.remove': z.object({ workspaceId: z.string() }).strict(),
@@ -242,9 +243,120 @@ export const paramsSchemas = {
   'github.prStatus': z
     .object({ workspaceId: z.string(), number: z.number().int().positive() })
     .strict(),
+  'github.listPullRequests': z
+    .object({
+      workspaceId: z.string(),
+      owner: z.string().min(1),
+      repo: z.string().min(1),
+      state: z.enum(['open', 'closed', 'all']).optional(),
+    })
+    .strict(),
+  'github.getPullRequest': z
+    .object({
+      workspaceId: z.string(),
+      owner: z.string().min(1),
+      repo: z.string().min(1),
+      number: z.number().int().positive(),
+    })
+    .strict(),
+  'github.listPullRequestFiles': z
+    .object({
+      workspaceId: z.string(),
+      owner: z.string().min(1),
+      repo: z.string().min(1),
+      number: z.number().int().positive(),
+    })
+    .strict(),
 
   'settings.get': empty,
   'settings.set': z.object({ patch: z.record(z.string(), z.unknown()) }).strict(),
+
+  'file.restore': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+      content: z.string().nullable(),
+    })
+    .strict(),
+
+  'file.list': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().optional(),
+    })
+    .strict(),
+  'file.read': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+    })
+    .strict(),
+  'file.write': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+      content: z.string().max(2_000_000),
+    })
+    .strict(),
+  'file.create': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+      type: z.enum(['file', 'dir']),
+    })
+    .strict(),
+  'file.rename': z
+    .object({
+      workspaceId: z.string(),
+      from: z.string().min(1),
+      to: z.string().min(1),
+    })
+    .strict(),
+  'file.delete': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+      recursive: z.boolean().optional(),
+    })
+    .strict(),
+  'file.find': z
+    .object({
+      workspaceId: z.string(),
+      query: z.string().min(1).max(200),
+      limit: z.number().int().min(1).max(200).optional(),
+    })
+    .strict(),
+
+  'git.status': z.object({ workspaceId: z.string() }).strict(),
+  'git.diff': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().optional(),
+      staged: z.boolean().optional(),
+    })
+    .strict(),
+  'git.log': z.object({ workspaceId: z.string(), limit: z.number().int().min(1).max(100).optional() }).strict(),
+  'git.branches': z.object({ workspaceId: z.string() }).strict(),
+  'git.stage': z.object({ workspaceId: z.string(), paths: z.array(z.string().min(1)).min(1) }).strict(),
+  'git.unstage': z.object({ workspaceId: z.string(), paths: z.array(z.string().min(1)).min(1) }).strict(),
+  'git.stageAll': z.object({ workspaceId: z.string() }).strict(),
+  'git.unstageAll': z.object({ workspaceId: z.string() }).strict(),
+  'git.stageHunk': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+      patch: z.string().min(1).max(1_000_000),
+    })
+    .strict(),
+  'git.unstageHunk': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
+      patch: z.string().min(1).max(1_000_000),
+    })
+    .strict(),
+  'git.commit': z.object({ workspaceId: z.string(), message: z.string().min(1), all: z.boolean().optional() }).strict(),
+  'git.checkout': z.object({ workspaceId: z.string(), branch: z.string().min(1) }).strict(),
 } as const;
 
 export type ClientMethod = keyof typeof paramsSchemas;
@@ -383,7 +495,17 @@ export const eventSchema = z.discriminatedUnion('type', [
     message: z.string(),
   }),
   z.object({ type: z.literal('task.cancelled'), taskId: z.string() }),
+  z.object({
+    type: z.literal('file.changed'),
+    taskId: z.string(),
+    path: z.string(),
+    operation: z.enum(['create', 'update', 'delete']),
+    before: z.string().nullable(),
+    after: z.string().nullable(),
+    diff: z.string(),
+  }),
   z.object({ type: z.literal('auth.state'), state: authStateSchema }),
+  z.object({ type: z.literal('github.connected'), installationId: z.string() }),
   z.object({ type: z.literal('voice.state'), state: z.string() }),
 ]);
 
