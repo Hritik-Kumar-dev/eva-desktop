@@ -133,4 +133,13 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE workspaces ADD COLUMN worktree_json TEXT;
     `,
   },
+  {
+    version: 3,
+    name: 'conversation_context',
+    sql: `CREATE TABLE conversation_context (
+      conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+      messages_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );`,
+  },
 ];

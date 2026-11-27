@@ -62,6 +62,19 @@ describe('task lifecycle', () => {
     await expect(runtime.handle('chat.send', { workspaceId: workspace.id, conversationId: 'missing', content: 'Work' })).rejects.toMatchObject({ code: 'not_found' });
     expect(runtime.db.listConversations()).toHaveLength(0);
   });
+  test('restores the selected project conversation and tool context after restart', async () => {
+    const older = runtime.db.createConversation(workspace.id, 'Resume me');
+    runtime.db.createConversation(workspace.id, 'Newer chat');
+    const context = [{ role: 'user', content: 'Remember the test result' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call', name: 'run_tests', args: {} }] },
+      { role: 'tool', toolCallId: 'call', name: 'run_tests', content: 'All 19 tests pass' }];
+    runtime.db.saveContext(older.id, context);
+    await runtime.handle('conversation.messages', { conversationId: older.id });
+    await runtime.shutdown();
+    runtime = await EvaRuntime.create({ dataDir: root, secretStore: new MemorySecretStore() });
+    expect(await runtime.handle('conversation.resume', { workspaceId: workspace.id })).toMatchObject({ conversation: { id: older.id } });
+    expect(runtime.db.loadContext(older.id)).toEqual(context);
+  });
   test('marks interrupted tasks as cancelled when the database reopens', async () => {
     const conversation = runtime.db.createConversation(workspace.id, 'Interrupted');
     const task = runtime.db.createTask({ workspaceId: workspace.id, conversationId: conversation.id, goal: 'Work' });

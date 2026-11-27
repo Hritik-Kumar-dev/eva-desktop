@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
 import {
   DEFAULT_BASE_URLS,
   ModelRouter,
@@ -43,6 +44,7 @@ import { createGitHubBridge } from './githubBridge.js';
 import { createCodingRegistry } from '@eva/tools';
 import { buildSystemPrompt, runAgentTurn } from '@eva/agent';
 import { log } from './log.js';
+import { prepareHistory } from './context.js';
 
 function computeUnifiedDiff(filePath: string, before: string | null, after: string | null): string {
   const tmp = os.tmpdir();
@@ -703,11 +705,19 @@ export class EvaRuntime {
         return { approvalId: view.id, granted: params.granted };
       }
 
+      case 'conversation.resume': {
+        this.manager.require(params.workspaceId);
+        const saved = this.db.getPreference<string | null>(`conversation.active.${params.workspaceId}`, null);
+        const conversation = saved ? this.db.getConversation(saved) : undefined;
+        return { conversation: conversation?.workspaceId === params.workspaceId ? conversation
+          : this.db.listConversations(params.workspaceId, 1)[0] ?? null };
+      }
       case 'conversation.list':
         return { conversations: this.db.listConversations(params.workspaceId, params.limit) };
       case 'conversation.messages': {
         const conversation = this.db.getConversation(params.conversationId);
         if (!conversation) throw new EvaError('not_found', 'Unknown conversation');
+        this.db.setPreference(`conversation.active.${conversation.workspaceId}`, conversation.id);
         return { messages: this.db.listMessages(conversation.id, params.limit) };
       }
 
@@ -1203,9 +1213,15 @@ export class EvaRuntime {
       throw new EvaError('validation', 'That conversation belongs to a different workspace');
     }
 
-    const history = this.db.listMessages(conversation.id, MAX_HISTORY_MESSAGES);
+    const history = this.db.loadContext<LlmMessage[]>(conversation.id)
+      ?? this.db.listMessages(conversation.id, MAX_HISTORY_MESSAGES).flatMap((message) => {
+        const value = this.toLlmMessage(message.role, message.content);
+        return value ? [value] : [];
+      });
+    this.db.setPreference(`conversation.active.${workspace.id}`, conversation.id);
     this.db.addMessage({ conversationId: conversation.id, role: 'user', content: params.content });
     this.db.touchConversation(conversation.id);
+    this.db.saveContext(conversation.id, [...history, { role: 'user', content: params.content }]);
 
     const task = this.db.createTask({
       conversationId: conversation.id,
@@ -1228,7 +1244,7 @@ export class EvaRuntime {
     running.completion = this.runTask({
       task,
       workspace,
-      history: history.map((message) => this.toLlmMessage(message.role, message.content)),
+      history,
       content: params.content,
       conversationId: conversation.id,
       autonomy: params.autonomy ?? this.autonomy(),
@@ -1249,7 +1265,7 @@ export class EvaRuntime {
   private async runTask(input: {
     task: TaskRecord;
     workspace: Workspace;
-    history: Array<LlmMessage | undefined>;
+    history: LlmMessage[];
     content: string;
     conversationId: string;
     autonomy: AutonomyPreset;
@@ -1309,6 +1325,20 @@ export class EvaRuntime {
       });
 
       const registry = createCodingRegistry();
+      registry.register({
+        name: 'recall_conversation', category: 'read',
+        description: 'Search the complete saved history of this conversation for older goals, decisions, code, and tool results, including work before a restart or model change.',
+        parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+        schema: z.object({ query: z.string().min(1) }),
+        execute: async ({ query }) => {
+          const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+          const matches = input.history.map((message, index) => ({ index, message, text: JSON.stringify(message).toLowerCase() }))
+            .filter((item) => words.some((word: string) => item.text.includes(word))).slice(-12)
+            .map(({ index, message }) => ({ index, role: message.role, content: message.content.slice(0, 8000),
+              ...(message.role === 'assistant' ? { toolCalls: message.toolCalls } : {}) }));
+          return { ok: true, summary: `Found ${matches.length} saved messages`, data: matches };
+        },
+      });
 
       const result = await runAgentTurn({
         provider: route.provider,
@@ -1323,7 +1353,12 @@ export class EvaRuntime {
           ...(repoRef ? { repoRef } : {}),
           ...(github ? { github } : {}),
         },
-        history: input.history.filter((message): message is LlmMessage => Boolean(message)),
+        history: prepareHistory(input.history),
+        onCheckpoint: (messages) => {
+          // Keep the complete archive, not the compacted prompt passed to the model.
+          const currentUser = messages.findLastIndex((message) => message.role === 'user' && message.content === input.content);
+          this.db.saveContext(conversationId, [...input.history, ...messages.slice(Math.max(0, currentUser))]);
+        },
         userMessage: input.content,
         autonomy: input.autonomy,
         signal: controller.signal,

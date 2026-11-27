@@ -238,6 +238,7 @@ export const paramsSchemas = {
     .object({ approvalId: z.string(), granted: z.boolean(), reason: z.string().max(500).optional() })
     .strict(),
 
+  'conversation.resume': z.object({ workspaceId: z.string() }).strict(),
   'conversation.list': z
     .object({ workspaceId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() })
     .strict(),

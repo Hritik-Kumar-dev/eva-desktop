@@ -82,6 +82,8 @@ export interface AgentRunOptions {
   verifyCompletion?: boolean;
   maxVerificationRetries?: number;
   onEvent?: (event: AgentEvent) => void;
+  /** Durable provider-neutral checkpoint, including tool calls and results. */
+  onCheckpoint?: (messages: LlmMessage[]) => void;
 }
 
 export interface AgentTurnResult {
@@ -188,6 +190,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
     { role: 'user', content: options.userMessage },
   ];
 
+  const checkpoint = () => options.onCheckpoint?.(messages.slice(1));
+  checkpoint();
   const toolSpecs = tools.toLlmTools();
   const toolHistory: VerifiableToolCall[] = [];
   const changedFiles = new Set<string>();
@@ -257,6 +261,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
 
     if (turn.toolCalls.length === 0) {
       messages.push({ role: 'assistant', content: turn.text });
+      checkpoint();
 
       if (verify && turn.text) {
         const check = checkCompletion({ answer: turn.text, toolCalls: toolHistory });
@@ -292,6 +297,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
       toolCalls: turn.toolCalls,
     });
 
+    checkpoint();
     for (const call of turn.toolCalls) {
       if (isAborted(signal)) {
         return { text: turn.text, messages, toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
@@ -310,6 +316,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
           name: call.name,
           content: serialiseToolResult(result),
         });
+        checkpoint();
         toolHistory.push({ name: call.name, args: call.args, ok: false });
         onEvent?.({
           type: 'tool_result',
@@ -398,6 +405,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
           name: call.name,
           content: serialiseToolResult(result),
         });
+        checkpoint();
         toolHistory.push({ name: call.name, args: call.args, ok: false, denied: true });
         onEvent?.({
           type: 'tool_result',
@@ -424,6 +432,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
         name: call.name,
         content: serialiseToolResult(result),
       });
+      checkpoint();
       toolHistory.push({ name: call.name, args: call.args, ok: result.ok });
 
       if (result.ok && isContentMutationCall({ name: call.name, args: call.args })) {

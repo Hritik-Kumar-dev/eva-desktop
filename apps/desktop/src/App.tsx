@@ -148,6 +148,18 @@ function DesktopShell(): JSX.Element {
   const quickActive = workspace?.id === state.quickWorkspace?.id;
   const isCodeView = state.nav === 'files' || state.nav === 'source-control';
   const primaryNav: Nav[] = ['chat', 'threads', 'changes', 'tasks', 'projects'];
+  const projectGroups = useMemo(() => {
+    const workspaces = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])];
+    const groups = new Map<string, { id: string; name: string; chats: typeof state.conversations }>();
+    for (const chat of state.conversations) {
+      const workspace = workspaces.find((item) => item.id === chat.workspaceId);
+      const parent = workspace?.worktree ? workspaces.find((item) => item.id === workspace.worktree?.parentId) : workspace;
+      const id = parent?.id ?? chat.workspaceId;
+      if (!groups.has(id)) groups.set(id, { id, name: parent?.name ?? 'Archived project', chats: [] });
+      groups.get(id)!.chats.push(chat);
+    }
+    return [...groups.values()];
+  }, [state.workspaces, state.worktreeThreads, state.quickWorkspace, state.conversations]);
   const newTask = () => { if (!state.busy) { clearMessages(); setNav('chat'); } };
 
   return (
@@ -184,12 +196,17 @@ function DesktopShell(): JSX.Element {
             <section className="sidebar-recent" aria-label="Recent conversations">
               <div className="sidebar-section-head"><span>Recent chats</span></div>
               {state.conversations.length === 0 ? <div className="sidebar-empty">Your conversations appear here.</div> : null}
-              {state.conversations.slice(0, 12).map((conversation) => (
-                <button key={conversation.id} className={`recent-item ${conversation.id === state.conversationId ? 'active' : ''}`}
-                  onClick={() => void openConversation(conversation.id)} title={conversation.title}>
-                  <Icon name="agent" size={13} /><span className="truncate">{conversation.title || 'Untitled chat'}</span>
-                  {state.runs[conversation.workspaceId]?.conversationId === conversation.id ? <StatusDot status="busy" /> : null}
-                </button>
+              {projectGroups.map((group) => (
+                <details className="recent-project" key={group.id} open>
+                  <summary><Icon name="folder" size={13} /><span className="truncate">{group.name}</span><span className="faint">{group.chats.length}</span></summary>
+                  {group.chats.map((conversation) => (
+                    <button key={conversation.id} className={`recent-item ${conversation.id === state.conversationId ? 'active' : ''}`}
+                      onClick={() => void openConversation(conversation.id)} title={conversation.title}>
+                      <Icon name="agent" size={13} /><span className="truncate">{conversation.title || 'Untitled chat'}</span>
+                      {state.runs[conversation.workspaceId]?.conversationId === conversation.id ? <StatusDot status="busy" /> : null}
+                    </button>
+                  ))}
+                </details>
               ))}
             </section>
           ) : null}

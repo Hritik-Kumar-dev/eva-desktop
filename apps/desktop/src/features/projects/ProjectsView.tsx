@@ -12,7 +12,7 @@ export function ProjectsView(): JSX.Element {
       <PageHeader
         eyebrow="Local workspaces"
         title="Projects"
-        description="Eva only reads and writes inside these approved directories. Add a repository or working folder to grant access; nothing is uploaded."
+        description="Open a project to continue its conversations and work. Each project keeps its own history and context."
         actions={<button className="primary" onClick={() => void addWorkspace()}>Add project</button>}
       />
 
@@ -24,15 +24,15 @@ export function ProjectsView(): JSX.Element {
           action={<button className="primary" onClick={() => void addWorkspace()}>Select project</button>}
         />
       ) : (
-        <div className="col">
+        <div className="projects-grid">
           {state.workspaces.map((workspace) => {
             const tasks = tasksFor(workspace.id);
             const running = tasks.filter((task) => task.status === 'running' || task.status === 'waiting_approval');
             return (
               <div key={workspace.id} className={`card project-card ${workspace.id === state.activeWorkspaceId ? 'active' : ''}`}>
-                <div className="row" style={{ alignItems: 'flex-start' }}>
-                  <div className="grow stack">
-                    <div className="row">
+                <div className="project-overview">
+                  <div className="project-details stack">
+                    <div className="row wrap">
                       <strong>{workspace.name}</strong>
                       {workspace.id === state.activeWorkspaceId ? <Pill tone="accent">active</Pill> : null}
                       {running.length > 0 ? <Pill tone="warn">{running.length} running</Pill> : null}
@@ -54,7 +54,7 @@ export function ProjectsView(): JSX.Element {
                       {workspace.project.instructionFiles.join(', ') || 'none'}
                     </div>
                   </div>
-                  <div className="col" style={{ justifyContent: 'flex-start' }}>
+                  <div className="project-actions">
                     <button
                       className="primary"
                       onClick={() => {

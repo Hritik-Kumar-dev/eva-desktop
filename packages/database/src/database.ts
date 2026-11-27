@@ -277,6 +277,18 @@ export class EvaDatabase {
       updated_at = ?, completed_at = ? WHERE status IN ('running', 'waiting_approval')`).run(Date.now(), Date.now());
   }
 
+  loadContext<T>(conversationId: string): T | undefined {
+    const row = this.db.query('SELECT messages_json FROM conversation_context WHERE conversation_id = ?')
+      .get(conversationId) as { messages_json: string } | null;
+    return row ? JSON.parse(row.messages_json) as T : undefined;
+  }
+
+  saveContext(conversationId: string, messages: unknown): void {
+    this.db.query(`INSERT INTO conversation_context VALUES (?, ?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET messages_json = excluded.messages_json, updated_at = excluded.updated_at`)
+      .run(conversationId, JSON.stringify(messages), Date.now());
+  }
+
   listMessages(conversationId: string, limit = 200): ChatMessageRecord[] {
     const rows = this.db
       .query('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')

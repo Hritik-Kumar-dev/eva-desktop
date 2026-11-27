@@ -173,12 +173,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         },
       });
 
-      const firstConversation = conversationList.conversations.find(
-        (conversation: ConversationRecord) =>
-          runs[activeWorkspaceId ?? '']
-            ? conversation.id === runs[activeWorkspaceId ?? '']?.conversationId
-            : conversation.workspaceId === activeWorkspaceId
-      );
+      const resumed = activeWorkspaceId ? await rpc('conversation.resume', { workspaceId: activeWorkspaceId }) : undefined;
+      const firstConversation = runs[activeWorkspaceId ?? '']
+        ? conversationList.conversations.find((conversation: ConversationRecord) => conversation.id === runs[activeWorkspaceId ?? '']?.conversationId)
+        : resumed?.conversation;
       if (firstConversation) {
         const conversation = firstConversation;
         const messages = await rpc('conversation.messages', { conversationId: conversation.id });
@@ -242,8 +240,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     await rpc('workspace.select', { workspaceId });
     const run = stateRef.current.runs[workspaceId];
     const list = latest && !requestedConversationId && !run
-      ? await rpc('conversation.list', { workspaceId, limit: 1 }) : undefined;
-    const conversationId = requestedConversationId ?? run?.conversationId ?? list?.conversations[0]?.id;
+      ? await rpc('conversation.resume', { workspaceId }) : undefined;
+    const conversationId = requestedConversationId ?? run?.conversationId ?? list?.conversation?.id;
     const result = conversationId ? await rpc('conversation.messages', { conversationId }) : { messages: [] };
     if (version !== selectionVersion.current) return;
     dispatch({ type: 'select-conversation', workspaceId, conversationId, messages: result.messages });
