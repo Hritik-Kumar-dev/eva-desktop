@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { AutonomyPreset } from '@eva/shared';
 import { useApp } from '../../store.js';
 import { Field, PageHeader, Pill } from '../../components.js';
@@ -9,14 +9,20 @@ export function SettingsView(): JSX.Element {
   const {
     state,
     beginAuth,
+    cancelAuth,
+    setNav,
     logout,
     testProvider,
     discoverModels,
-    refreshProviders,
     removeProvider,
     setRoles,
     updateSettings,
   } = useApp();
+  const [error, setError] = useState('');
+  const attempt = async (action: () => Promise<unknown>) => {
+    setError('');
+    try { await action(); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  };
   const [testResult, setTestResult] = useState<Record<string, string>>({});
   const [apiUrl, setApiUrl] = useState(state.settings?.apiBaseUrl ?? '');
   const [roleDraft, setRoleDraft] = useState<Record<string, string>>({
@@ -24,6 +30,11 @@ export function SettingsView(): JSX.Element {
     fast: state.settings?.roles.fast ? `${state.settings.roles.fast.providerId}::${state.settings.roles.fast.model}` : '',
     vision: state.settings?.roles.vision ? `${state.settings.roles.vision.providerId}::${state.settings.roles.vision.model}` : '',
   });
+
+  useEffect(() => {
+    const roles = state.settings?.roles ?? {};
+    setRoleDraft(Object.fromEntries(Object.entries(roles).map(([role, ref]) => [role, `${ref.providerId}::${ref.model}`])));
+  }, [state.settings?.roles]);
 
   const options = state.providers.flatMap((provider) =>
     selectableChatModels(provider.models).map((model) => ({
@@ -47,25 +58,29 @@ export function SettingsView(): JSX.Element {
       <PageHeader
         eyebrow="Preferences"
         title="Settings"
-        description="Providers, model routing, autonomy, and account controls. Credentials stay in the Linux keyring; source code never leaves this machine."
+        description="Providers, model routing, autonomy, and account controls. Credentials stay in the Linux keyring. Model requests go directly to your chosen provider."
       />
 
+      {error ? <div role="alert" className="hint danger-text">{error}</div> : null}
       <div className="card">
-        <div className="card-title">Account</div>
+        <div className="card-title">GitHub (optional)</div>
         {state.auth.authenticated ? (
           <div className="row">
             <div className="grow muted">
               Signed in as <strong>{state.auth.user?.login}</strong>
               {state.auth.offline ? ' (offline cached session)' : ''}
             </div>
+            <button onClick={() => setNav('github')}>Repositories</button>
+            <button onClick={() => setNav('pull-requests')}>Pull requests</button>
             <button onClick={() => void logout()}>Sign out</button>
           </div>
         ) : (
           <div className="row">
-            <div className="grow muted">GitHub sign-in is required to use Eva Desktop.</div>
+            <div className="grow muted">Connect GitHub to browse repositories and manage pull requests.</div>
             <button className="primary" onClick={() => void beginAuth()} disabled={state.authBusy}>
-              {state.authBusy ? 'Waiting…' : 'Continue with GitHub'}
+              {state.authBusy ? 'Waiting…' : 'Connect GitHub'}
             </button>
+            {state.authBusy ? <button onClick={cancelAuth}>Cancel sign-in</button> : null}
           </div>
         )}
       </div>
@@ -95,10 +110,10 @@ export function SettingsView(): JSX.Element {
                 </div>
                 <div className="row wrap">
                   <button
-                    onClick={async () => {
+                    onClick={() => void attempt(async () => {
                       const result = await testProvider(provider.id);
                       setTestResult((current) => ({ ...current, [provider.id]: result.message }));
-                    }}
+                    })}
                   >
                     Test
                   </button>
@@ -122,10 +137,7 @@ export function SettingsView(): JSX.Element {
                   </button>
                   <button
                     className="danger"
-                    onClick={async () => {
-                      await removeProvider(provider.id);
-                      await refreshProviders();
-                    }}
+                    onClick={() => void attempt(() => removeProvider(provider.id))}
                   >
                     Remove
                   </button>
@@ -168,7 +180,7 @@ export function SettingsView(): JSX.Element {
             </Field>
           ))}
           <div className="row wrap">
-            <button className="primary" onClick={() => void saveRoles()}>
+            <button className="primary" onClick={() => void attempt(saveRoles)}>
               Save roles
             </button>
             <span className="hint">A single model may serve every role. Add and test a provider above if the list is empty.</span>
@@ -183,7 +195,7 @@ export function SettingsView(): JSX.Element {
             <select
               value={state.settings?.autonomy ?? 'balanced'}
               onChange={(event) =>
-                void updateSettings({ autonomy: event.target.value as AutonomyPreset })
+                void attempt(() => updateSettings({ autonomy: event.target.value as AutonomyPreset }))
               }
             >
               <option value="readonly">Read-only — no changes</option>
@@ -198,7 +210,7 @@ export function SettingsView(): JSX.Element {
               type="checkbox"
               style={{ width: 'auto' }}
               checked={state.settings?.allowCloud ?? true}
-              onChange={(event) => void updateSettings({ allowCloud: event.target.checked })}
+              onChange={(event) => void attempt(() => updateSettings({ allowCloud: event.target.checked }))}
             />
             <span>Allow cloud model providers</span>
           </label>
@@ -210,7 +222,7 @@ export function SettingsView(): JSX.Element {
             <div className="row">
               <input value={apiUrl} onChange={(event) => setApiUrl(event.target.value)} spellCheck={false} />
               <button
-                onClick={() => void updateSettings({ apiBaseUrl: apiUrl.trim() })}
+                onClick={() => void attempt(() => updateSettings({ apiBaseUrl: apiUrl.trim() }))}
                 disabled={!apiUrl.trim() || apiUrl.trim() === state.settings?.apiBaseUrl}
               >
                 Save

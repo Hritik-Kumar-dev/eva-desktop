@@ -90,21 +90,9 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Locate the runtime executable. Packaged builds use the bundled sidecar;
 /// development builds fall back to running the TypeScript entry point with Bun.
-fn resolve_runtime(app: &AppHandle) -> Result<(String, Vec<String>), String> {
+fn resolve_runtime(_app: &AppHandle) -> Result<(String, Vec<String>), String> {
     if let Ok(explicit) = std::env::var("EVA_RUNTIME_BIN") {
         return Ok((explicit, Vec::new()));
-    }
-
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        for candidate in [
-            resource_dir.join("eva-runtime"),
-            resource_dir.join("binaries/eva-runtime"),
-            resource_dir.join("bin/eva-runtime"),
-        ] {
-            if candidate.is_file() {
-                return Ok((candidate.to_string_lossy().to_string(), Vec::new()));
-            }
-        }
     }
 
     #[cfg(debug_assertions)]
@@ -125,7 +113,21 @@ fn resolve_runtime(app: &AppHandle) -> Result<(String, Vec<String>), String> {
     }
 
     #[cfg(not(debug_assertions))]
-    Err("The bundled Eva runtime was not found. Reinstall Eva Desktop.".to_string())
+    {
+        if let Ok(resource_dir) = _app.path().resource_dir() {
+            for candidate in [
+                resource_dir.join("eva-runtime"),
+                resource_dir.join("binaries/eva-runtime"),
+                resource_dir.join("bin/eva-runtime"),
+            ] {
+                if candidate.is_file() {
+                    return Ok((candidate.to_string_lossy().to_string(), Vec::new()));
+                }
+            }
+        }
+
+        Err("The bundled Eva runtime was not found. Reinstall Eva Desktop.".to_string())
+    }
 }
 
 async fn spawn_runtime(app: &AppHandle, shared: Arc<Shared>) -> Result<(), String> {

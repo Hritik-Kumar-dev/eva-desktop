@@ -8,6 +8,7 @@ export type IconName =
   | 'folder-open'
   | 'files'
   | 'git-branch'
+  | 'threads'
   | 'git-pull-request'
   | 'git-commit'
   | 'history'
@@ -72,6 +73,14 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <circle cx="18" cy="5" r="2" />
       <circle cx="6" cy="19" r="2" />
       <path d="M6 7v10M18 7v2a5 5 0 0 1-5 5h-3" />
+    </>
+  ),
+  threads: (
+    <>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="18" cy="5" r="2" />
+      <circle cx="12" cy="19" r="2" />
+      <path d="M6 7v2a4 4 0 0 0 4 4h4a4 4 0 0 1 4 4M18 7v2a4 4 0 0 1-4 4h-2" />
     </>
   ),
   'git-pull-request': (

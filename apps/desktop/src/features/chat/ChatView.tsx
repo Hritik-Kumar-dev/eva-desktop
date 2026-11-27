@@ -1,37 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../store.js';
-import { AgentActivity, ApprovalCard, Empty, PageHeader, Pill, RichText } from '../../components.js';
+import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText } from '../../components.js';
 import { BrandMark, Icon } from '../../components/Icon.js';
 import { selectableChatModels } from '../../models.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
-import { ChatChangesPanel, ChatProjectPanel } from './ChatPanels.js';
-
-const SUGGESTIONS = [
-  {
-    title: 'Find and fix a bug',
-    body: 'Trace a failing behavior, make the smallest fix, and run the relevant checks.',
-    prompt: 'Find the failing behavior in this project, explain the cause, fix it, and run the relevant tests.',
-    icon: 'terminal' as const,
-  },
-  {
-    title: 'Explain this repository',
-    body: 'Map the architecture, entry points, and the most important files.',
-    prompt: 'Inspect this repository and give me a concise architecture tour: entry points, main packages, and how they connect.',
-    icon: 'file-text' as const,
-  },
-  {
-    title: 'Add a feature',
-    body: 'Implement a change end to end with tests and verification.',
-    prompt: 'Implement the next sensible improvement in this project. Inspect first, make a focused change, and run the relevant checks.',
-    icon: 'spark' as const,
-  },
-  {
-    title: 'Review my changes',
-    body: 'Read the diff, find risks, and suggest improvements before shipping.',
-    prompt: 'Review my current uncommitted changes. Point out bugs, regressions, and anything missing from the tests.',
-    icon: 'diff' as const,
-  },
-];
 
 export function ChatView(): JSX.Element {
   const {
@@ -39,9 +11,9 @@ export function ChatView(): JSX.Element {
     send,
     cancel,
     respondApproval,
-    clearMessages,
     addWorkspace,
-    selectWorkspace,
+    setNav,
+    openThread,
     updateSettings,
     setRoles,
     startQuickChat,
@@ -49,28 +21,19 @@ export function ChatView(): JSX.Element {
   const [draft, setDraft] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [showProjectPanel, setShowProjectPanel] = useState(() => window.innerWidth >= 1180);
-  const [showChangesPanel, setShowChangesPanel] = useState(() => window.innerWidth >= 1080);
-
-  useEffect(() => {
-    const onResize = () => {
-      if (window.innerWidth < 1180) setShowProjectPanel(false);
-      if (window.innerWidth < 1080) setShowChangesPanel(false);
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  useEffect(() => {
-    if (state.busy || state.fileChanges.length > 0) setShowChangesPanel(true);
-  }, [state.busy, state.fileChanges.length]);
-
-  const workspace = state.workspaces.find((item) => item.id === state.activeWorkspaceId) ??
+  const workspace =
+    state.workspaces.find((item) => item.id === state.activeWorkspaceId) ??
+    state.worktreeThreads.find((item) => item.id === state.activeWorkspaceId) ??
     (state.quickWorkspace?.id === state.activeWorkspaceId ? state.quickWorkspace : undefined);
   const isQuick = isQuickChatWorkspace(workspace, state.runtime?.dataDir);
   const running = state.busy;
-  const approvals = state.approvals;
-  const messages = useMemo(() => state.messages, [state.messages]);
+  const approvals = state.approvals.filter((approval) => approval.workspaceId === workspace?.id);
+  const messages = state.messages;
+  const [error, setError] = useState('');
+  const [savingModel, setSavingModel] = useState(false);
+  const workspaceRun = workspace ? state.runs[workspace.id] : undefined;
+  const anotherRun = workspaceRun && workspaceRun.conversationId !== state.conversationId;
+  const stickToBottom = useRef(true);
 
   const modelOptions = useMemo(
     () =>
@@ -97,33 +60,35 @@ export function ChatView(): JSX.Element {
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (!element) return;
+    if (!element || !stickToBottom.current) return;
     element.scrollTo({ top: element.scrollHeight, behavior: state.streaming ? 'auto' : 'smooth' });
   }, [messages.length, state.streaming, state.activity.length, approvals.length, state.runStatus]);
 
-  const focusComposer = () => textareaRef.current?.focus();
 
   const submit = async () => {
     const content = draft.trim();
-    if (!content || running) return;
+    if (!content || running || anotherRun || savingModel || !mainRole) return;
     if (!workspace) {
       void addWorkspace();
       return;
     }
-    setDraft('');
-    await send(content);
+    stickToBottom.current = true;
+    if (await send(content)) setDraft('');
   };
 
   const chooseModel = async (value: string) => {
-    setModelDraft(value);
-    const [providerId, model] = value.split('::');
-    if (!providerId || !model) return;
-    const roles = state.settings?.roles ?? {};
-    await setRoles({
-      ...roles,
-      main: { providerId, model },
-      fast: roles.fast ?? { providerId, model },
-    });
+    const option = modelOptions.find((item) => item.value === value);
+    if (!option) return;
+    const separator = value.indexOf('::');
+    const providerId = value.slice(0, separator);
+    const model = value.slice(separator + 2);
+    setSavingModel(true);
+    setError('');
+    try {
+      await setRoles({ ...state.settings?.roles, main: { providerId, model } });
+      setModelDraft(value);
+    } catch (reason) { setError(String(reason)); }
+    finally { setSavingModel(false); }
   };
 
   if (!workspace) {
@@ -132,12 +97,12 @@ export function ChatView(): JSX.Element {
         <PageHeader
           eyebrow="Agent workspace"
           title="Start with an empty chat, or open a project"
-          description="Talk through a problem without attaching a folder, or open a repository to give EVA file, terminal, and Git tools."
+          description="Open a folder to let Eva read, edit, and run your project."
         />
         <Empty
           icon="spark"
           title="No project selected"
-          body="An empty chat is perfect for planning, questions, and quick tasks. You can open a project at any time without losing this conversation."
+          body="Choose a folder to start coding, or start a chat in a separate scratch space."
           action={
             <div className="row" style={{ justifyContent: 'center' }}>
               <button className="primary" onClick={() => void startQuickChat()}>
@@ -154,94 +119,18 @@ export function ChatView(): JSX.Element {
   }
 
   return (
-    <div className={`chat-layout ${showProjectPanel && !isQuick ? 'with-project-panel' : ''} ${showChangesPanel && !isQuick ? 'with-changes-panel' : ''}`}>
-      {!isQuick && showProjectPanel ? (
-        <ChatProjectPanel
-          workspace={workspace}
-          refreshToken={state.fileChanges.length}
-          onClose={() => setShowProjectPanel(false)}
-        />
-      ) : null}
-
-      <div className="chat">
-      <div className="chat-context">
-        <div className="chat-context-project">
-          <span className="context-project-icon">
-            <Icon name={isQuick ? 'spark' : 'folder-open'} size={14} />
-          </span>
-          <span className="context-project-name">{isQuick ? 'No project' : workspace.name}</span>
-          <span className="context-project-path truncate" title={workspace.root}>
-            {isQuick ? 'General chat · private scratch space' : workspace.root}
-          </span>
-        </div>
-        {isQuick ? (
-          <span className="context-branch"><Icon name="spark" size={12} /> General chat</span>
-        ) : workspace.git.isRepository ? (
-          <span className="context-branch">
-            <Icon name="git-branch" size={12} />
-            {workspace.git.branch ?? 'detached'}
-            {workspace.git.hasUncommittedChanges ? <span className="dirty-mark" title="Uncommitted changes" /> : null}
-          </span>
-        ) : (
-          <Pill tone="warn">no git</Pill>
-        )}
-        {!isQuick && !showProjectPanel ? (
-          <button className="panel-toggle" onClick={() => setShowProjectPanel(true)} title="Show project files">
-            <Icon name="files" size={12} /> Files
-          </button>
-        ) : null}
-        {!isQuick && !showChangesPanel ? (
-          <button className="panel-toggle" onClick={() => setShowChangesPanel(true)} title="Show live changes">
-            <Icon name="diff" size={12} /> Changes
-            {state.fileChanges.length > 0 ? <span className="nav-count">{state.fileChanges.length}</span> : null}
-          </button>
-        ) : null}
-        <span className="spacer" />
-        <span className="context-status">
-          <span className={`dot ${running ? 'busy' : 'ok'}`} />
-          {running ? 'Eva is working' : 'Ready'}
-        </span>
-        <button className="ghost chat-new-task" onClick={clearMessages} disabled={running} title="Start a new task">
-          <Icon name="plus" size={14} />
-          New task
-        </button>
-      </div>
-
-      <div className="chat-scroll" ref={scrollRef}>
+    <div className="chat">
+      <div className="chat-scroll" ref={scrollRef} onScroll={() => {
+        const el = scrollRef.current;
+        if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+      }}>
         <div className={`chat-inner ${messages.length === 0 && !state.streaming ? 'chat-inner-empty' : ''}`}>
           {messages.length === 0 && !state.streaming ? (
             <div className="chat-empty">
-              <div className="chat-empty-mark"><BrandMark size="large" /></div>
-              <div className="eyebrow">Local-first development agent</div>
-              <h1>What should we build?</h1>
-              <p>
-                Ask Eva to inspect, change, test, or explain this project. She works in <strong>{workspace.name}</strong>{' '}
-                with your local toolchain and asks before high-impact actions.
-              </p>
-              <div className="suggestion-grid">
-                {SUGGESTIONS.map((suggestion) => (
-                  <button
-                    key={suggestion.title}
-                    className="suggestion"
-                    onClick={() => {
-                      setDraft(suggestion.prompt);
-                      window.setTimeout(focusComposer, 0);
-                    }}
-                  >
-                    <span className="suggestion-icon"><Icon name={suggestion.icon} size={16} /></span>
-                    <span className="suggestion-copy">
-                      <span className="suggestion-title">{suggestion.title}</span>
-                      <span className="suggestion-body">{suggestion.body}</span>
-                    </span>
-                    <Icon name="chevron-right" size={13} className="suggestion-arrow" />
-                  </button>
-                ))}
-              </div>
-              <div className="chat-empty-foot">
-                <span><kbd>Enter</kbd> send</span>
-                <span><kbd>Shift</kbd> + <kbd>Enter</kbd> new line</span>
-                <span>{state.settings?.autonomy ?? 'balanced'} permissions</span>
-              </div>
+              <BrandMark size="large" />
+              <h1>{isQuick ? 'How can I help?' : 'What are we working on?'}</h1>
+              <p>{isQuick ? 'Ask a question or work through an idea.' : <>Describe a task. Eva can read, edit, and run checks in <strong>{workspace.name}</strong>.</>}</p>
+
             </div>
           ) : null}
 
@@ -282,21 +171,6 @@ export function ChatView(): JSX.Element {
             </article>
           ) : null}
 
-          {running && !state.streaming ? (
-            <article className="message assistant thinking">
-              <div className="message-avatar"><BrandMark size="small" /></div>
-              <div className="message-content">
-                <div className="message-meta">
-                  <span className="message-author">Eva</span>
-                  <span className="streaming-label"><span className="spinner small" /> {state.progress ?? 'working'}</span>
-                </div>
-                <div className="thinking-lines" aria-hidden="true">
-                  <span /><span /><span />
-                </div>
-              </div>
-            </article>
-          ) : null}
-
           <AgentActivity
             items={state.activity}
             status={state.runStatus}
@@ -315,32 +189,21 @@ export function ChatView(): JSX.Element {
       </div>
 
       <div className="composer-wrap">
+        {error ? <div className="composer-notice danger-text" role="alert">{error}</div> : null}
+        {!mainRole ? <div className="composer-notice">Choose a coding model to send messages. <button onClick={() => setNav('settings')}>Configure provider</button></div> : null}
+        {anotherRun ? <div className="composer-notice">A task is running in this project. <button onClick={() => void openThread(workspace.id)}>View running task</button></div> : null}
+        {state.fileChanges.length > 0 ? <div className="composer-notice"><button onClick={() => setNav('changes')}><Icon name="diff" size={14} /> Review {state.fileChanges.length} file changes</button></div> : null}
         <div className={`composer ${running ? 'is-running' : ''}`}>
           <div className="composer-context">
-            <label className="composer-context-select" title="Active project">
-              <Icon name="folder" size={13} />
-              <select
-                value={workspace.id}
-                onChange={(event) => void selectWorkspace(event.target.value)}
-                disabled={running}
-                aria-label="Active project"
-              >
-                {isQuick ? <option value={workspace.id}>No project</option> : null}
-                {state.workspaces.map((item) => (
-                  <option key={item.id} value={item.id}>{item.name}</option>
-                ))}
-              </select>
-            </label>
-            <span className="composer-divider" />
             <label className="composer-context-select" title="Active coding model">
               <Icon name="spark" size={13} />
               <select
                 value={modelOptions.some((option) => option.value === modelDraft) ? modelDraft : ''}
                 onChange={(event) => void chooseModel(event.target.value)}
-                disabled={running || modelOptions.length === 0}
+                disabled={running || savingModel || modelOptions.length === 0}
                 aria-label="Active coding model"
               >
-                {modelOptions.length === 0 ? <option value="">No model configured</option> : null}
+                <option value="" disabled>{modelOptions.length === 0 ? 'No model configured' : 'Choose model'}</option>
                 {modelOptions.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
@@ -351,7 +214,7 @@ export function ChatView(): JSX.Element {
               <Icon name="shield" size={13} />
               <select
                 value={state.settings?.autonomy ?? 'balanced'}
-                onChange={(event) => void updateSettings({ autonomy: event.target.value as 'readonly' | 'strict' | 'balanced' | 'trusted' })}
+                onChange={(event) => void updateSettings({ autonomy: event.target.value as 'readonly' | 'strict' | 'balanced' | 'trusted' }).catch((reason) => setError(String(reason)))}
                 disabled={running}
                 aria-label="Permission preset"
               >
@@ -362,7 +225,7 @@ export function ChatView(): JSX.Element {
               </select>
             </label>
             <span className="spacer" />
-            <span className="composer-local"><Icon name="shield" size={12} /> local runtime</span>
+
           </div>
 
           <textarea
@@ -370,7 +233,7 @@ export function ChatView(): JSX.Element {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void submit();
               }
@@ -392,7 +255,7 @@ export function ChatView(): JSX.Element {
                 Stop
               </button>
             ) : (
-              <button className="composer-send" onClick={() => void submit()} disabled={!draft.trim()} title="Send message">
+              <button className="composer-send" onClick={() => void submit()} disabled={!draft.trim() || !mainRole || savingModel || Boolean(anotherRun)} title="Send message">
                 <Icon name="send" size={14} />
                 Send
               </button>
@@ -400,14 +263,6 @@ export function ChatView(): JSX.Element {
           </div>
         </div>
       </div>
-      </div>
-
-      {!isQuick && showChangesPanel ? (
-        <ChatChangesPanel
-          workspaceId={workspace.id}
-          onClose={() => setShowChangesPanel(false)}
-        />
-      ) : null}
     </div>
   );
 }

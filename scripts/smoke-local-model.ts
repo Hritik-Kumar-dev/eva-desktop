@@ -72,6 +72,10 @@ async function main(): Promise<void> {
   console.log(`   tool calls: ${result.toolCalls.map((call) => call.name).join(', ') || 'none'}`);
 
   await rm(root, { recursive: true, force: true });
+  if (!result.toolCalls.some((call) => call.name === 'read_file' && call.ok)) {
+    throw new Error('The model did not successfully read the fixture.');
+  }
+  if (!result.text.includes('Demo Project')) throw new Error('The answer did not contain the project name.');
   console.log('OK');
 }
 

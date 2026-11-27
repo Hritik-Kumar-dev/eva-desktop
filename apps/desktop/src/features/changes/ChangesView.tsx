@@ -62,7 +62,7 @@ export function ChangesView(): JSX.Element {
         <PageHeader
           eyebrow="Task review"
           title="Changes"
-          description="Review every edit EVA makes before it becomes part of your working tree. Rejecting a change restores the previous file content."
+          description="Agent edits are already on disk. Review them here; rejecting an edit restores its previous content if the file has not changed again."
         />
         <Empty
           icon="diff"
@@ -122,14 +122,14 @@ export function ChangesView(): JSX.Element {
               <div className="row changes-actions">
                 <button
                   onClick={() => void rejectFileChange(current.id)}
-                  disabled={!pending}
+                  disabled={!pending || state.busy}
                 >
                   Reject
                 </button>
                 <button
                   className="primary"
                   onClick={() => acceptFileChange(current.id)}
-                  disabled={!pending}
+                  disabled={!pending || state.busy}
                 >
                   Accept
                 </button>

@@ -33,6 +33,12 @@ bun run cli inspect --json
 bun run desktop:tauri:dev
 ```
 
+On first launch, connect a provider, choose a coding model, and optionally open a project folder. You can start a chat in a private scratch workspace without opening a repository. GitHub sign-in is optional; connect it in Settings when you need repository or pull-request integration.
+
+The interface keeps chat, worktree threads, task history, and change review together. Use the file button for the workbench or Ctrl+K to jump to the explorer, source control, GitHub, and other views. Agent edits are applied on disk immediately; review records show the diff, and Reject restores a previous version only if the file still matches that edit. Stop the task before restoring files.
+
+The desktop development server uses `127.0.0.1:1420`. Opening that URL alone shows a shell-required message; run `bun run desktop:tauri:dev` for the working agent. Debug builds use the runtime source; packaged builds use the compiled sidecar.
+
 Provider keys and the GitHub refresh token are stored with the Linux keyring via `secret-tool` (Ubuntu package `libsecret-tools`; the `.deb` declares it). If no keyring is available Eva still completes sign-in but warns that the session cannot be restored; install `libsecret-tools` and run a keyring daemon (gnome-keyring/KWallet) for persistence.
 
 ## Repository layout

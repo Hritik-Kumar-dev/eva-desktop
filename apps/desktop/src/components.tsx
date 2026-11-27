@@ -320,7 +320,7 @@ export function AgentActivity({
   summary,
 }: {
   items: ActivityItem[];
-  status: 'idle' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+  status: 'idle' | 'running' | 'waiting' | 'completed' | 'unverified' | 'failed' | 'cancelled';
   progress?: string;
   summary?: string;
 }): JSX.Element | null {
@@ -345,13 +345,15 @@ export function AgentActivity({
           ? 'Task failed'
           : status === 'cancelled'
             ? 'Task cancelled'
-            : status === 'completed'
+            : status === 'unverified'
+              ? 'Verification incomplete'
+              : status === 'completed'
               ? 'Work complete'
               : 'Activity';
 
   const meta =
     status === 'completed'
-      ? summary || `${items.length} step${items.length === 1 ? '' : 's'}`
+      ? `${items.length} step${items.length === 1 ? '' : 's'}`
       : status === 'running' || status === 'waiting'
         ? `${items.length} step${items.length === 1 ? '' : 's'}`
         : failed > 0
@@ -370,7 +372,8 @@ export function AgentActivity({
       </button>
       {open ? (
         <div className="execution-body">
-          {items.length === 0 ? (
+          {summary && (status === 'failed' || status === 'unverified') ? <p className="composer-notice danger-text" role="alert">{summary}</p> : null}
+          {items.length === 0 && (status === 'running' || status === 'waiting') ? (
             <div className="execution-planning">
               <span className="spinner small" />
               <span>Reading the workspace and planning…</span>

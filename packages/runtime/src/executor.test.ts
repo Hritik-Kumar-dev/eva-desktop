@@ -93,6 +93,32 @@ describe('local executor', () => {
     await expect(executor.resolve('.git/config')).resolves.toMatchObject({ ok: false, code: 'sensitive_path' });
   });
 
+  test('writes and reads an explicit absolute file outside the workspace', async () => {
+    const target = path.join(outside, 'notes', 'deep', 'todo.md');
+    const written = await executor.writeAbsoluteFile(target, '# outside\n');
+    expect(written.absolutePath).toBe(target);
+    expect(written.bytes).toBe(Buffer.byteLength('# outside\n'));
+    expect(await readFile(target, 'utf8')).toBe('# outside\n');
+    expect(await executor.readAbsoluteFile(target)).toBe('# outside\n');
+  });
+
+  test('restores or deletes an explicitly written absolute file', async () => {
+    const target = path.join(outside, 'notes', 'restore.md');
+    await executor.writeAbsoluteFile(target, 'new content');
+    await executor.restoreAbsoluteFile(target, 'old content');
+    expect(await readFile(target, 'utf8')).toBe('old content');
+    await executor.restoreAbsoluteFile(target, null);
+    await expect(readFile(target, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('refuses an absolute write to a sensitive path', async () => {
+    const target = path.join(os.homedir(), '.ssh', 'eva-do-not-write');
+    await expect(executor.writeAbsoluteFile(target, 'nope')).rejects.toMatchObject({
+      code: 'sensitive_path',
+    });
+    await expect(executor.readAbsoluteFile(target)).rejects.toMatchObject({ code: 'sensitive_path' });
+  });
+
   test('caps output', async () => {
     const small = new LocalExecutor(workspace, { maxOutputBytes: 64 });
     const result = await small.exec(['sh', '-c', 'yes x | head -c 1000']);

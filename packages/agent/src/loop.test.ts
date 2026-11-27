@@ -6,6 +6,7 @@ import { runAgentTurn, type AgentEvent, type ApprovalGate } from './loop.js';
 import { checkCompletion } from './verification.js';
 
 interface ScriptedTurn {
+  reason?: 'stop' | 'tool_calls' | 'length' | 'other';
   text?: string;
   toolCalls?: LlmToolCall[];
 }
@@ -24,7 +25,7 @@ function scriptedProvider(turns: ScriptedTurn[]): {
       const turn = turns[index++] ?? { text: '(no more scripted turns)' };
       yield { type: 'text', text: turn.text ?? '' };
       for (const call of turn.toolCalls ?? []) yield { type: 'tool_call', call };
-      yield { type: 'done', reason: turn.toolCalls?.length ? 'tool_calls' : 'stop' };
+      yield { type: 'done', reason: turn.reason ?? (turn.toolCalls?.length ? 'tool_calls' : 'stop') };
     },
     listModels: async () => ['test-model'],
     test: async () => ({ ok: true, message: 'ok' }),
@@ -115,6 +116,16 @@ function baseOptions(turns: ScriptedTurn[], overrides: Record<string, unknown> =
 }
 
 describe('agent loop', () => {
+  test('rejects an empty model response instead of reporting success', async () => {
+    const { options } = baseOptions([{ text: '' }]);
+    await expect(runAgentTurn(options)).rejects.toMatchObject({ code: 'provider_unavailable' });
+  });
+  test('does not execute tool calls from an output-truncated response', async () => {
+    executed.length = 0;
+    const { options } = baseOptions([{ reason: 'length', toolCalls: [{ id: 'truncated', name: 'write_file', args: { path: 'a' } }] }]);
+    await expect(runAgentTurn(options)).rejects.toMatchObject({ code: 'provider_unavailable' });
+    expect(executed).toHaveLength(0);
+  });
   test('returns a plain answer without tools', async () => {
     const { options } = baseOptions([{ text: 'Hello.' }]);
     const result = await runAgentTurn(options);
@@ -241,6 +252,14 @@ describe('verification gate', () => {
       checkCompletion({
         answer: 'done',
         toolCalls: [{ name: 'write_file', args: { path: 'a' }, ok: true }],
+      })
+    ).toMatchObject({ required: true, verified: false });
+
+    // Absolute writes outside the project are still real mutations.
+    expect(
+      checkCompletion({
+        answer: 'done',
+        toolCalls: [{ name: 'write_absolute_file', args: { path: '/tmp/a' }, ok: true }],
       })
     ).toMatchObject({ required: true, verified: false });
 

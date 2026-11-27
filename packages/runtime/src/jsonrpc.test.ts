@@ -2,7 +2,7 @@
 // over stdin/stdout, and assert typed responses and events.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PROTOCOL_VERSION, type EvaEvent } from '@eva/shared';
@@ -215,6 +215,23 @@ describe('runtime over NDJSON', () => {
     expect(workspaces.workspaces.length).toBeGreaterThan(0);
     const tasks = await client.request('task.list');
     expect(tasks.tasks.length).toBeGreaterThan(0);
+  });
+
+  test('creates one reusable project-free quick chat workspace', async () => {
+    const first = await client.request('workspace.quickChat');
+    expect(first.name).toBe('Quick chat');
+    expect(first.root).toBe(path.join(dataDir, 'quick-chat'));
+    expect(first.worktree).toBeUndefined();
+    expect((await stat(first.root)).isDirectory()).toBe(true);
+
+    const second = await client.request('workspace.quickChat');
+    expect(second.id).toBe(first.id);
+
+    const list = await client.request('workspace.list');
+    expect(list.workspaces.filter((entry: any) => entry.root === first.root)).toHaveLength(1);
+
+    const settings = await client.request('settings.get');
+    expect(settings.activeWorkspaceId).toBe(first.id);
   });
 
   test('exits cleanly when stdin closes', async () => {

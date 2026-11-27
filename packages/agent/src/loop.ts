@@ -248,6 +248,13 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
       return { text: turn.text, messages, toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
     }
 
+    if (turn.reason === 'length') {
+      throw new EvaError('provider_unavailable', 'The model response reached its output limit. Try a smaller task or increase the output limit.');
+    }
+    if (!turn.text.trim() && turn.toolCalls.length === 0) {
+      throw new EvaError('provider_unavailable', 'The model returned an empty response. Check the provider and try again.');
+    }
+
     if (turn.toolCalls.length === 0) {
       messages.push({ role: 'assistant', content: turn.text });
 

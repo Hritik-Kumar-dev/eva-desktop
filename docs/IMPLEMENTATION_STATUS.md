@@ -1,8 +1,22 @@
 # Implementation status
 
-Last updated: 2026-11-24
+Last updated: 2026-11-28
 
 This file records what is implemented and **actually verified**, and what is not. It is updated as the project evolves.
+
+## Harness cleanup (2026-11-28)
+
+- Replaced the seven-step onboarding flow with provider/model setup. GitHub is optional; local startup does not wait for GitHub restoration, and Ollama does not require a keyring.
+- Simplified navigation and chat, removed the duplicate chat file/change sidebars and suggestion cards, and retained the workbench, source control, history, worktrees, and GitHub views.
+- Extracted the conversation reducer for regression testing. Background conversations retain streaming text, tool activity and edits; events cannot leak into another chat in the same workspace. Reconnecting restores active tasks and pending approvals.
+- Serialized tasks per workspace while retaining concurrency across separate workspaces. Runtime shutdown waits for task cancellation before closing SQLite; startup marks interrupted tasks cancelled.
+- Verification understands command/argv inputs and requires passing checks after the final edit. Empty and output-truncated model responses fail visibly. Unverified work is labeled accordingly.
+- Rejecting an edit checks current file contents, refuses restore during a task, and never recursively deletes a directory in place of a file.
+- Type checking now includes the renderer. Debug builds run source rather than stale bundled sidecars. Development uses port 1420 to avoid the usual Vite port collision.
+
+Current checks: 189 tests pass, 3 PostgreSQL tests skipped; TypeScript and frontend build pass. Rust development build and the compiled sidecar were exercised. The installed Ollama `lfm2.5:latest` successfully used `list_files` and `read_file` and answered with the fixture's project name. Native desktop startup and runtime restart were exercised on Wayland, with fresh-install onboarding, local provider setup, chat submission, history navigation, and cancellation exercised under Xvfb. No new GitHub PR or deployment was created during this verification.
+
+The older verification notes below describe the 2026-11-24 implementation and its historical login-required onboarding.
 
 ## Verification summary
 
@@ -153,7 +167,7 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 3. **The AppImage deep-link path is untested.** The `.deb` handler and restart were verified; the AppImage desktop entry has not been installed and exercised.
 4. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
 5. **No auto-update.** Reinstall to upgrade.
-6. **No React component tests.** UI behavior is covered by types and manual review only.
+6. **No DOM-level React component suite.** The conversation reducer has automated regression coverage; rendered setup and desktop navigation are smoke-tested manually.
 7. **SQLite is single-process.** The runtime assumes one instance per data directory; no locking between multiple Eva windows.
 8. **Git pushes use the user's ambient credentials.** Eva does not manage Git credentials; failures surface as Git errors.
 

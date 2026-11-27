@@ -300,6 +300,8 @@ export interface RuntimeOptions {
 }
 
 interface RunningTask {
+  workspaceId: string;
+  completion?: Promise<void>;
   controller: AbortController;
 }
 
@@ -337,12 +339,16 @@ export class EvaRuntime {
   private readonly desktopRedirect: string;
   private sessionToken: string | null = null;
   private authUser: SessionUser | undefined;
+  private authRestore?: Promise<void>;
   private closed = false;
 
   private constructor(options: RuntimeOptions) {
     this.dataDir = options.dataDir;
     this.db = options.database ?? new EvaDatabase(path.join(options.dataDir, 'eva.sqlite'));
-    this.manager = new WorkspaceManager({ db: this.db });
+    this.manager = new WorkspaceManager({
+      db: this.db,
+      worktreesRoot: path.join(options.dataDir, 'worktrees'),
+    });
     this.secrets = options.secretStore ?? new SecretToolStore();
     this.emitEvent = options.emit ?? (() => {});
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
@@ -387,9 +393,11 @@ export class EvaRuntime {
 
   private async init(): Promise<void> {
     this.manager.hydrate();
+    // A previous process cannot still own a task in this database.
+    this.db.interruptRunningTasks();
     await this.rebuildProviders();
     // Restoring a session must never block startup.
-    await this.restoreAuth().catch(() => undefined);
+    this.authRestore = this.restoreAuth().catch(() => undefined);
   }
 
   /* ------------------------------ plumbing ------------------------------ */
@@ -415,7 +423,7 @@ export class EvaRuntime {
     const records = this.db.listProviders();
     const registered = [];
     for (const record of records) {
-      const apiKey = (await this.secret(`${PROVIDER_SECRET_PREFIX}${record.id}`)) ?? undefined;
+      const apiKey = record.kind === 'ollama' ? undefined : (await this.secret(`${PROVIDER_SECRET_PREFIX}${record.id}`)) ?? undefined;
       let adapter: ProviderAdapter;
       try {
         adapter = createAdapter(record.kind, record.models[0] ?? 'unconfigured', {
@@ -487,8 +495,9 @@ export class EvaRuntime {
   }
 
   private async restoreAuth(): Promise<void> {
-    const refreshToken = await this.secret(AUTH_REFRESH_SECRET);
     const cachedUser = this.db.getPreference<SessionUser | null>('auth.user', null);
+    if (!cachedUser) return;
+    const refreshToken = await this.secret(AUTH_REFRESH_SECRET);
     if (!refreshToken) return;
 
     try {
@@ -578,6 +587,9 @@ export class EvaRuntime {
         return workspace;
       }
       case 'workspace.remove': {
+        if ([...this.running.values()].some((task) => task.workspaceId === params.workspaceId)) {
+          throw new EvaError('conflict', 'Stop the running task before removing this workspace.');
+        }
         this.manager.remove(params.workspaceId);
         return { removed: true };
       }
@@ -588,13 +600,38 @@ export class EvaRuntime {
         return workspace;
       }
 
+      case 'worktree.create': {
+        const workspace = await this.manager.createWorktree(params.workspaceId, {
+          ...(params.name ? { name: params.name } : {}),
+          ...(params.baseRef ? { baseRef: params.baseRef } : {}),
+        });
+        this.db.setPreference('workspace.active', workspace.id);
+        this.emit({ type: 'workspace.updated', workspace });
+        return { workspace };
+      }
+      case 'worktree.list': {
+        return { threads: await this.manager.inspectWorktreeThreads(params.workspaceId) };
+      }
+      case 'worktree.remove': {
+        if ([...this.running.values()].some((task) => task.workspaceId === params.workspaceId)) {
+          throw new EvaError('conflict', 'Stop the running task before removing this workspace.');
+        }
+        const removed = await this.manager.removeWorktree(params.workspaceId, {
+          deleteBranch: params.deleteBranch === true,
+        });
+        if (this.db.getPreference<string | null>('workspace.active', null) === params.workspaceId) {
+          this.db.setPreference('workspace.active', removed.parentId);
+        }
+        return { removed: true, ...removed };
+      }
+
       case 'provider.upsert':
         return this.upsertProvider(params);
       case 'provider.list': {
         const records = this.db.listProviders();
         const summaries = await Promise.all(
           records.map(async (record) =>
-            summariseProvider(record, Boolean(await this.secret(`${PROVIDER_SECRET_PREFIX}${record.id}`)))
+            summariseProvider(record, record.kind !== 'ollama' && Boolean(await this.secret(`${PROVIDER_SECRET_PREFIX}${record.id}`)))
           )
         );
         return { providers: summaries };
@@ -649,6 +686,8 @@ export class EvaRuntime {
         return { task, events: this.db.listTaskEvents(task.id) };
       }
 
+      case 'approval.list':
+        return { approvals: this.approvals.list() };
       case 'approval.respond': {
         const view = this.approvals.respond(params.approvalId, params.granted);
         if (!view) {
@@ -680,7 +719,6 @@ export class EvaRuntime {
         if (this.sessionToken && this.authUser) {
           return { authenticated: true, user: this.authUser };
         }
-        await this.restoreAuth().catch(() => undefined);
         if (this.authUser) return { authenticated: Boolean(this.sessionToken), user: this.authUser };
         return { authenticated: false };
       }
@@ -766,21 +804,26 @@ export class EvaRuntime {
 
       case 'file.restore': {
         const workspace = this.manager.require(params.workspaceId);
+        if ([...this.running.values()].some((task) => task.workspaceId === workspace.id)) {
+          throw new EvaError('conflict', 'Stop the running task before restoring a file.');
+        }
         const executor = new LocalExecutor(workspace);
-        if (path.isAbsolute(params.path)) {
-          await executor.restoreAbsoluteFile(params.path, params.content);
-          return { restored: true, path: params.path };
+        const absolute = path.isAbsolute(params.path);
+        const maxBytes = Buffer.byteLength(params.expectedContent ?? '', 'utf8') + 1;
+        let current: string | null;
+        try {
+          current = absolute ? await executor.readAbsoluteFile(params.path, maxBytes) : await executor.readFile(params.path, maxBytes);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          current = null;
         }
-        const checked = await executor.resolve(params.path);
-        if (!checked.ok) throw new EvaError((checked.code ?? 'tool_failed') as 'tool_failed', checked.reason);
-        if (params.content === null) {
-          await executor.remove(checked.relativePath, false).catch(async () => {
-            await executor.remove(checked.relativePath, true);
-          });
-        } else {
-          await executor.writeFile(checked.relativePath, params.content);
+        if (current !== params.expectedContent) {
+          throw new EvaError('conflict', 'This file has changed since the agent edit. Review its current contents before restoring it.');
         }
-        return { restored: true, path: checked.relativePath };
+        if (absolute) await executor.restoreAbsoluteFile(params.path, params.content);
+        else if (params.content !== null) await executor.writeFile(params.path, params.content);
+        else if (current !== null) await executor.remove(params.path, false);
+        return { restored: true, path: params.path };
       }
 
       case 'file.list': {
@@ -1086,7 +1129,7 @@ export class EvaRuntime {
   /* ------------------------------ providers ----------------------------- */
 
   private async adapterFor(record: ProviderRecord, model?: string): Promise<ProviderAdapter> {
-    const apiKey = (await this.secret(`${PROVIDER_SECRET_PREFIX}${record.id}`)) ?? undefined;
+    const apiKey = record.kind === 'ollama' ? undefined : (await this.secret(`${PROVIDER_SECRET_PREFIX}${record.id}`)) ?? undefined;
     return createAdapter(record.kind, model ?? record.models[0] ?? 'unconfigured', {
       baseUrl: record.baseUrl,
       ...(apiKey ? { apiKey } : {}),
@@ -1123,7 +1166,7 @@ export class EvaRuntime {
 
     this.db.upsertProvider(record);
     await this.rebuildProviders();
-    return summariseProvider(record, Boolean(await this.secret(`${PROVIDER_SECRET_PREFIX}${id}`)));
+    return summariseProvider(record, record.kind !== 'ollama' && Boolean(await this.secret(`${PROVIDER_SECRET_PREFIX}${id}`)));
   }
 
   private async testProvider(providerId: string, model?: string) {
@@ -1149,9 +1192,12 @@ export class EvaRuntime {
     providerId?: string;
   }): Promise<{ taskId: string; conversationId: string }> {
     const workspace = this.manager.require(params.workspaceId);
-    const conversation =
-      (params.conversationId ? this.db.getConversation(params.conversationId) : undefined) ??
-      this.db.createConversation(workspace.id, params.content.slice(0, 60));
+    if ([...this.running.values()].some((task) => task.workspaceId === workspace.id)) {
+      throw new EvaError('conflict', 'A task is already running in this workspace. Stop it or wait for it to finish.');
+    }
+    const existing = params.conversationId ? this.db.getConversation(params.conversationId) : undefined;
+    if (params.conversationId && !existing) throw new EvaError('not_found', 'Unknown conversation');
+    const conversation = existing ?? this.db.createConversation(workspace.id, params.content.slice(0, 60));
 
     if (conversation.workspaceId !== workspace.id) {
       throw new EvaError('validation', 'That conversation belongs to a different workspace');
@@ -1168,7 +1214,8 @@ export class EvaRuntime {
     });
 
     const controller = new AbortController();
-    this.running.set(task.id, { controller });
+    const running: RunningTask = { controller, workspaceId: workspace.id };
+    this.running.set(task.id, running);
 
     this.emit({
       type: 'task.started',
@@ -1178,7 +1225,7 @@ export class EvaRuntime {
       goal: task.goal,
     });
 
-    void this.runTask({
+    running.completion = this.runTask({
       task,
       workspace,
       history: history.map((message) => this.toLlmMessage(message.role, message.content)),
@@ -1258,6 +1305,7 @@ export class EvaRuntime {
         memories,
         model: route.model,
         quickChat: workspace.root === path.join(this.dataDir, 'quick-chat'),
+        ...(workspace.worktree ? { worktree: workspace.worktree } : {}),
       });
 
       const registry = createCodingRegistry();
@@ -1537,6 +1585,7 @@ export class EvaRuntime {
   }
 
   private async completeAuth(rawUrl: string): Promise<{ authenticated: boolean; user?: SessionUser }> {
+    await this.authRestore;
     let parsed: URL;
     try {
       parsed = new URL(rawUrl);
@@ -1596,6 +1645,8 @@ export class EvaRuntime {
   }
 
   private async logout(): Promise<{ authenticated: false }> {
+    // An in-flight refresh must finish before revoking the session.
+    await this.authRestore;
     const token = this.sessionToken;
     this.sessionToken = null;
     this.authUser = undefined;
@@ -1616,8 +1667,10 @@ export class EvaRuntime {
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    for (const [, task] of this.running) task.controller.abort();
+    const tasks = [...this.running.values()];
+    for (const task of tasks) task.controller.abort();
     this.approvals.cancelAll();
+    await Promise.allSettled([...tasks.map((task) => task.completion), this.authRestore]);
     this.db.close();
   }
 }

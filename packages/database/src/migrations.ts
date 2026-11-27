@@ -126,4 +126,11 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'workspace_worktree',
+    sql: `
+      ALTER TABLE workspaces ADD COLUMN worktree_json TEXT;
+    `,
+  },
 ];

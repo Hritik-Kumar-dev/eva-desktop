@@ -30,7 +30,8 @@ export function ProviderForm({
   onSaved?: (providerId: string, model?: string) => void;
   compact?: boolean;
 }): JSX.Element {
-  const { saveProvider, testProvider, state } = useApp();
+  const { saveProvider, testProvider, refreshProviders, state } = useApp();
+  const [savedId, setSavedId] = useState<string>();
   const [kind, setKind] = useState<ProviderKind>(initialKind);
   const [label, setLabel] = useState(KINDS.find((k) => k.value === initialKind)?.label ?? 'Provider');
   const [baseUrl, setBaseUrl] = useState(DEFAULT_URLS[initialKind] ?? '');
@@ -47,14 +48,17 @@ export function ProviderForm({
     setResult('');
     try {
       const provider = await saveProvider({
+        ...(savedId ? { id: savedId } : {}),
         kind,
         label: label.trim() || kind,
         ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         ...(model.trim() ? { model: model.trim() } : {}),
       });
+      setSavedId(provider.id);
       setApiKey('');
       const test = await testProvider(provider.id, model.trim() || undefined);
+      await refreshProviders();
       setResult(test.ok ? `Connected. ${test.message}` : `Saved, but the test failed: ${test.message}`);
       onSaved?.(provider.id, model.trim() || provider.models[0]);
     } catch (error) {
@@ -74,6 +78,9 @@ export function ProviderForm({
               onChange={(event) => {
                 const next = event.target.value as ProviderKind;
                 setKind(next);
+                setSavedId(undefined);
+                setApiKey('');
+                setModel('');
                 setBaseUrl(DEFAULT_URLS[next] ?? '');
                 setLabel(KINDS.find((k) => k.value === next)?.label ?? next);
                 setResult('');
@@ -121,11 +128,11 @@ export function ProviderForm({
 
       <div className="row">
         <button className="primary" type="submit" disabled={busy}>
-          {busy ? 'Checking…' : 'Save and test'}
+          {busy ? 'Checking…' : savedId ? 'Update and test' : 'Save and test'}
         </button>
         {state.providers.length > 0 ? <span className="hint">{state.providers.length} configured</span> : null}
       </div>
-      {result ? <div className={result.startsWith('Connected') ? 'hint' : 'hint'} style={{ color: result.startsWith('Connected') ? 'var(--ok)' : 'var(--warn)' }}>{result}</div> : null}
+      {result ? <div className="hint" style={{ color: result.startsWith('Connected') ? 'var(--ok)' : 'var(--warn)' }}>{result}</div> : null}
     </form>
   );
 }

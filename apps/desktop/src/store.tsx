@@ -8,16 +8,12 @@ import React, {
   useRef,
 } from 'react';
 import type {
-  ApprovalView,
-  AuthState,
   ConversationRecord,
-  EvaEvent,
   ProviderKind,
-  ProviderSummary,
   TaskRecord,
+  ProviderSummary,
   Workspace,
 } from '@eva/shared';
-import type { ChatMessageRecord } from '@eva/shared';
 import { isQuickChatWorkspace } from './workspaces.js';
 import {
   isTauri,
@@ -26,318 +22,10 @@ import {
   pickDirectory,
   rpc,
   runtimeStatus,
-  type RuntimeStatus,
 } from './services/ipc.js';
 
-export type Nav = 'chat' | 'projects' | 'github' | 'tasks' | 'settings' | 'changes' | 'files' | 'source-control' | 'pull-requests';
-
-export interface ActivityItem {
-  callId: string;
-  name: string;
-  category: string;
-  status: 'running' | 'ok' | 'failed';
-  detail?: string;
-  durationMs?: number;
-  output?: string;
-  at: number;
-}
-
-export interface FileChange {
-  id: string;
-  taskId: string;
-  path: string;
-  operation: 'create' | 'update' | 'delete';
-  before: string | null;
-  after: string | null;
-  diff: string;
-  status: 'pending' | 'accepted' | 'rejected';
-}
-
-export interface Settings {
-  autonomy: 'readonly' | 'strict' | 'balanced' | 'trusted';
-  allowCloud: boolean;
-  apiBaseUrl: string;
-  activeWorkspaceId: string | null;
-  roles: Record<string, { providerId: string; model: string }>;
-  onboardingComplete: boolean;
-}
-
-interface State {
-  nav: Nav;
-  booting: boolean;
-  error?: string;
-  notice?: string;
-  shellPresent: boolean;
-  status?: RuntimeStatus;
-  runtime?: { version: string; platform: string; dataDir: string };
-  auth: AuthState;
-  authBusy: boolean;
-  workspaces: Workspace[];
-  quickWorkspace?: Workspace;
-  activeWorkspaceId?: string;
-  focusFile?: { workspaceId: string; path: string; nonce: number };
-  providers: ProviderSummary[];
-  settings?: Settings;
-  tasks: TaskRecord[];
-  activeTaskId?: string;
-  conversations: ConversationRecord[];
-  conversationId?: string;
-  messages: ChatMessageRecord[];
-  streaming: string;
-  busy: boolean;
-  approvals: ApprovalView[];
-  activity: ActivityItem[];
-  fileChanges: FileChange[];
-  runStatus: 'idle' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
-  runSummary?: string;
-  progress?: string;
-  model?: { model: string; providerId: string; reason: string };
-}
-
-const initialState: State = {
-  nav: 'chat',
-  booting: true,
-  shellPresent: isTauri(),
-  auth: { authenticated: false },
-  authBusy: false,
-  workspaces: [],
-  providers: [],
-  tasks: [],
-  conversations: [],
-  messages: [],
-  streaming: '',
-  busy: false,
-  approvals: [],
-  activity: [],
-  fileChanges: [],
-  runStatus: 'idle',
-};
-
-type Action =
-  | { type: 'patch'; patch: Partial<State> }
-  | { type: 'event'; event: EvaEvent }
-  | { type: 'user-message'; content: string }
-  | { type: 'clear-error' }
-  | { type: 'reset-conversation' };
-
-function reducer(state: State, action: Action): State {
-  switch (action.type) {
-    case 'patch':
-      return { ...state, ...action.patch };
-    case 'clear-error':
-      return { ...state, error: undefined, notice: undefined };
-    case 'user-message':
-      return {
-        ...state,
-        streaming: '',
-        activity: [],
-        busy: true,
-        runStatus: 'running',
-        runSummary: undefined,
-        progress: 'Starting task',
-        messages: [
-          ...state.messages,
-          {
-            id: `local-${Date.now()}`,
-            conversationId: state.conversationId ?? '',
-            role: 'user',
-            content: action.content,
-            createdAt: Date.now(),
-          },
-        ],
-      };
-    case 'reset-conversation':
-      return {
-        ...state,
-        conversationId: undefined,
-        messages: [],
-        streaming: '',
-        activity: [],
-        busy: false,
-        runStatus: 'idle',
-        runSummary: undefined,
-        progress: undefined,
-      };
-    case 'event':
-      return applyEvent(state, action.event);
-    default:
-      return state;
-  }
-}
-
-function applyEvent(state: State, event: EvaEvent): State {
-  switch (event.type) {
-    case 'assistant.delta':
-      return { ...state, streaming: state.streaming + event.text };
-    case 'assistant.message':
-      return {
-        ...state,
-        streaming: '',
-        messages: [
-          ...state.messages,
-          {
-            id: event.messageId,
-            conversationId: event.conversationId,
-            role: 'assistant',
-            content: event.content,
-            createdAt: Date.now(),
-          },
-        ],
-      };
-    case 'task.started':
-      return {
-        ...state,
-        busy: true,
-        activeTaskId: event.taskId,
-        conversationId: event.conversationId,
-        activity: [],
-        fileChanges: [],
-        streaming: '',
-        runStatus: 'running',
-        runSummary: undefined,
-        progress: 'Preparing workspace',
-      };
-    case 'tool.started':
-      return {
-        ...state,
-        progress: `Running ${event.name.replace(/_/g, ' ')}`,
-        activity: [
-          ...state.activity,
-          {
-            callId: event.callId,
-            name: event.name,
-            category: event.category,
-            status: 'running',
-            at: Date.now(),
-          },
-        ],
-      };
-    case 'tool.output':
-      return {
-        ...state,
-        activity: state.activity.map((item) =>
-          item.callId === event.callId
-            ? {
-                ...item,
-                output: `${item.output ?? ''}${event.stream === 'stderr' ? '[stderr] ' : ''}${event.chunk}`.slice(-12_000),
-              }
-            : item
-        ),
-      };
-    case 'tool.completed':
-    case 'tool.failed':
-      return {
-        ...state,
-        progress: `Finished ${event.name.replace(/_/g, ' ')}`,
-        activity: state.activity.map((item) =>
-          item.callId === event.callId
-            ? {
-                ...item,
-                status: event.type === 'tool.completed' && event.ok ? 'ok' : 'failed',
-                detail:
-                  event.type === 'tool.completed'
-                    ? event.preview
-                    : `${event.code}: ${event.message}`,
-                ...(event.type === 'tool.completed' ? { durationMs: event.durationMs } : {}),
-              }
-            : item
-        ),
-      };
-    case 'model.selected':
-      return {
-        ...state,
-        model: { model: event.model, providerId: event.providerId, reason: event.reason },
-      };
-    case 'approval.required':
-      return {
-        ...state,
-        runStatus: 'waiting',
-        progress: 'Waiting for approval',
-        approvals: [...state.approvals.filter((a) => a.id !== event.approval.id), event.approval],
-      };
-    case 'approval.resolved':
-      return {
-        ...state,
-        runStatus: 'running',
-        progress: event.granted ? 'Approval granted' : 'Approval denied',
-        approvals: state.approvals.filter((a) => a.id !== event.approvalId),
-      };
-    case 'task.completed':
-    case 'task.failed':
-    case 'task.cancelled':
-      return {
-        ...state,
-        busy: false,
-        streaming: '',
-        runStatus:
-          event.type === 'task.completed' ? 'completed' : event.type === 'task.failed' ? 'failed' : 'cancelled',
-        runSummary:
-          event.type === 'task.completed'
-            ? event.summary
-            : event.type === 'task.failed'
-              ? event.message
-              : 'Task cancelled',
-        progress: undefined,
-        approvals: state.approvals.filter((a) => a.taskId !== event.taskId),
-        tasks: state.tasks.map((task) =>
-          task.id === event.taskId
-            ? {
-                ...task,
-                status:
-                  event.type === 'task.completed'
-                    ? event.verification?.verified === false
-                      ? 'unverified'
-                      : 'completed'
-                    : event.type === 'task.failed'
-                      ? 'failed'
-                      : 'cancelled',
-                ...(event.type === 'task.completed' ? { summary: event.summary } : {}),
-                ...(event.type === 'task.failed' ? { error: event.message } : {}),
-                updatedAt: Date.now(),
-              }
-            : task
-        ),
-      };
-    case 'workspace.updated':
-      if (isQuickChatWorkspace(event.workspace, state.runtime?.dataDir)) {
-        return { ...state, quickWorkspace: event.workspace };
-      }
-      return {
-        ...state,
-        workspaces: [event.workspace, ...state.workspaces.filter((w) => w.id !== event.workspace.id)],
-      };
-    case 'auth.state':
-      return { ...state, auth: event.state, authBusy: false };
-    case 'github.connected':
-      return {
-        ...state,
-        notice: 'GitHub App connected. Reload repositories to see the new installation.',
-      };
-    case 'runtime.error':
-      return { ...state, error: event.message };
-    case 'task.progress':
-      return { ...state, progress: event.message };
-    case 'file.changed':
-      return {
-        ...state,
-        fileChanges: [
-          ...state.fileChanges,
-          {
-            id: `${event.taskId}:${event.path}:${state.fileChanges.length}`,
-            taskId: event.taskId,
-            path: event.path,
-            operation: event.operation,
-            before: event.before,
-            after: event.after,
-            diff: event.diff,
-            status: 'pending',
-          },
-        ],
-      };
-    default:
-      return state;
-  }
-}
+import { initialState, reducer, type State, type Settings, type Nav, type WorkspaceRun } from './state.js';
+export type { ActivityItem, FileChange, Nav } from './state.js';
 
 interface Store {
   state: State;
@@ -346,7 +34,7 @@ interface Store {
   startQuickChat: () => Promise<void>;
   openFile: (workspaceId: string, path: string) => void;
   dismiss: () => void;
-  send: (content: string) => Promise<void>;
+  send: (content: string) => Promise<boolean>;
   cancel: () => Promise<void>;
   respondApproval: (approvalId: string, granted: boolean) => Promise<void>;
   acceptFileChange: (id: string) => void;
@@ -354,6 +42,13 @@ interface Store {
   addWorkspace: () => Promise<Workspace | null>;
   selectWorkspace: (id: string) => Promise<void>;
   inspectWorkspace: (id: string) => Promise<void>;
+  startThread: (
+    projectWorkspaceId: string,
+    input?: { name?: string; baseRef?: string }
+  ) => Promise<Workspace | null>;
+  openThread: (workspaceId: string) => Promise<void>;
+  removeThread: (workspaceId: string, deleteBranch?: boolean) => Promise<void>;
+  refreshThreads: () => Promise<void>;
   refreshProviders: () => Promise<void>;
   saveProvider: (input: {
     id?: string;
@@ -381,7 +76,9 @@ interface Store {
 const StoreContext = createContext<Store | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }): JSX.Element {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(reducer, { ...initialState, shellPresent: isTauri() });
+  const sending = useRef(new Set<string>());
+  const selectionVersion = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -398,15 +95,19 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
   }, []);
 
   const refreshTasks = useCallback(async () => {
-    const workspaceId = stateRef.current.activeWorkspaceId;
-    const result = await rpc('task.list', workspaceId ? { workspaceId } : {});
+    const result = await rpc('task.list', {});
     dispatch({ type: 'patch', patch: { tasks: result.tasks } });
   }, []);
 
   const bootstrap = useCallback(async () => {
     try {
-      const status = await runtimeStatus();
-      const [hello, workspaceList, providerList, taskList, conversationList, settings, auth] =
+      let status = await runtimeStatus();
+      for (let attempt = 0; !status.running && attempt < 40; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        status = await runtimeStatus();
+      }
+      if (!status.running) throw new Error(status.detail || 'The local runtime could not start. Restart Eva.');
+      const [hello, workspaceList, providerList, taskList, conversationList, settings, auth, approvalList] =
         await Promise.all([
           rpc('runtime.hello'),
           rpc('workspace.list'),
@@ -415,22 +116,37 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           rpc('conversation.list', {}),
           rpc('settings.get'),
           rpc('auth.status'),
+          rpc('approval.list'),
         ]);
 
       const quickWorkspace = workspaceList.workspaces.find((workspace: Workspace) =>
         isQuickChatWorkspace(workspace, hello.dataDir)
       );
+      const worktreeThreads = workspaceList.workspaces.filter(
+        (workspace: Workspace) => workspace.worktree !== undefined
+      );
       const projects = workspaceList.workspaces.filter(
-        (workspace: Workspace) => workspace.id !== quickWorkspace?.id
+        (workspace: Workspace) =>
+          workspace.id !== quickWorkspace?.id && workspace.worktree === undefined
       );
       const requestedActive = settings.activeWorkspaceId ?? undefined;
       const activeWorkspaceId =
-        requestedActive === quickWorkspace?.id
-          ? quickWorkspace.id
-          : projects.some((workspace: Workspace) => workspace.id === requestedActive)
-            ? requestedActive
-            : projects[0]?.id;
+        requestedActive === quickWorkspace?.id ||
+        worktreeThreads.some((workspace: Workspace) => workspace.id === requestedActive) ||
+        projects.some((workspace: Workspace) => workspace.id === requestedActive)
+          ? requestedActive
+          : projects[0]?.id;
 
+      const runs: Record<string, WorkspaceRun> = {};
+      const taskWorkspaces: Record<string, string> = {};
+      const taskConversations: Record<string, string> = {};
+      for (const task of taskList.tasks as TaskRecord[]) {
+        if (task.status !== 'running' && task.status !== 'waiting_approval') continue;
+        runs[task.workspaceId] = { taskId: task.id, conversationId: task.conversationId,
+          status: task.status === 'waiting_approval' ? 'waiting' : 'running' };
+        taskWorkspaces[task.id] = task.workspaceId;
+        taskConversations[task.id] = task.conversationId;
+      }
       dispatch({
         type: 'patch',
         patch: {
@@ -438,6 +154,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           status,
           runtime: hello,
           workspaces: projects,
+          worktreeThreads,
           quickWorkspace,
           activeWorkspaceId,
           providers: providerList.providers,
@@ -445,8 +162,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           conversations: conversationList.conversations,
           settings,
           auth: auth.authenticated ? auth : { authenticated: false },
-          // A restarted runtime has no in-flight task; never leave the UI spinning.
+          // Restore active tasks when the renderer reconnects to a live runtime.
           busy: false,
+          runs, taskWorkspaces, taskConversations, conversationViews: {}, approvals: approvalList.approvals,
+          conversationId: undefined, activeTaskId: undefined, messages: [], activity: [], fileChanges: [],
           streaming: '',
           runStatus: 'idle',
           runSummary: undefined,
@@ -454,16 +173,17 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         },
       });
 
-      if (conversationList.conversations[0]) {
-        const conversation = conversationList.conversations[0];
+      const firstConversation = conversationList.conversations.find(
+        (conversation: ConversationRecord) =>
+          runs[activeWorkspaceId ?? '']
+            ? conversation.id === runs[activeWorkspaceId ?? '']?.conversationId
+            : conversation.workspaceId === activeWorkspaceId
+      );
+      if (firstConversation) {
+        const conversation = firstConversation;
         const messages = await rpc('conversation.messages', { conversationId: conversation.id });
-        dispatch({
-          type: 'patch',
-          patch: {
-            conversationId: conversation.id,
-            messages: messages.messages,
-          },
-        });
+        dispatch({ type: 'select-conversation', workspaceId: conversation.workspaceId,
+          conversationId: conversation.id, messages: messages.messages });
       }
     } catch (error) {
       dispatch({
@@ -480,7 +200,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         patch: {
           booting: false,
           error:
-            'This window is running outside the Tauri shell, so the local runtime is unavailable. Start the app with `bun run desktop:tauri dev`.',
+            'This window is running outside the Tauri shell, so the local runtime is unavailable. Start the app with `bun run desktop:tauri:dev`.',
         },
       });
       return;
@@ -498,11 +218,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     })
       .then((fn) => {
         if (cancelled) fn();
-        else unlisten = fn;
+        else { unlisten = fn; void bootstrap(); }
       })
       .catch((error) => setError(error));
 
-    void bootstrap();
     return () => {
       cancelled = true;
       unlisten?.();
@@ -518,34 +237,28 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     return () => clearInterval(timer);
   }, [state.busy, refreshTasks]);
 
+  const selectConversation = async (workspaceId: string, requestedConversationId?: string, latest = false) => {
+    const version = ++selectionVersion.current;
+    await rpc('workspace.select', { workspaceId });
+    const run = stateRef.current.runs[workspaceId];
+    const list = latest && !requestedConversationId && !run
+      ? await rpc('conversation.list', { workspaceId, limit: 1 }) : undefined;
+    const conversationId = requestedConversationId ?? run?.conversationId ?? list?.conversations[0]?.id;
+    const result = conversationId ? await rpc('conversation.messages', { conversationId }) : { messages: [] };
+    if (version !== selectionVersion.current) return;
+    dispatch({ type: 'select-conversation', workspaceId, conversationId, messages: result.messages });
+  };
+
   const store = useMemo<Store>(
     () => ({
       state,
       setNav: (nav) => dispatch({ type: 'patch', patch: { nav } }),
-      clearMessages: () => dispatch({ type: 'reset-conversation' }),
+      clearMessages: () => { selectionVersion.current++; dispatch({ type: 'reset-conversation' }); },
       startQuickChat: async () => {
         try {
           const workspace = await rpc('workspace.quickChat');
-          dispatch({
-            type: 'patch',
-            patch: {
-              quickWorkspace: workspace,
-              workspaces: stateRef.current.workspaces.filter((item) => item.id !== workspace.id),
-              activeWorkspaceId: workspace.id,
-              nav: 'chat',
-              activeTaskId: undefined,
-              conversationId: undefined,
-              messages: [],
-              streaming: '',
-              activity: [],
-              fileChanges: [],
-              approvals: [],
-              runStatus: 'idle',
-              runSummary: undefined,
-              progress: undefined,
-              focusFile: undefined,
-            },
-          });
+          dispatch({ type: 'patch', patch: { quickWorkspace: workspace } });
+          await selectConversation(workspace.id);
         } catch (error) {
           setError(error);
         }
@@ -559,38 +272,29 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
       dismiss: () => dispatch({ type: 'clear-error' }),
 
       send: async (content) => {
-        const workspaceId = stateRef.current.activeWorkspaceId;
-        if (!workspaceId) {
-          dispatch({ type: 'patch', patch: { error: 'Select a project before sending a request.' } });
-          return;
-        }
+        const current = stateRef.current;
+        const workspaceId = current.activeWorkspaceId;
+        if (!workspaceId || !content.trim() || current.runs[workspaceId] || sending.current.has(workspaceId)) return false;
+        sending.current.add(workspaceId);
         dispatch({ type: 'user-message', content });
         try {
           const result = await rpc('chat.send', {
-            workspaceId,
-            ...(stateRef.current.conversationId ? { conversationId: stateRef.current.conversationId } : {}),
-            content,
+            workspaceId, ...(current.conversationId ? { conversationId: current.conversationId } : {}), content,
           });
-          dispatch({
-            type: 'patch',
-            patch: { conversationId: result.conversationId, activeTaskId: result.taskId },
-          });
+          // task.started owns task state; a late RPC reply must not overwrite a different chat.
           void refreshTasks().catch(() => undefined);
           void rpc('conversation.list', {})
             .then((list) => dispatch({ type: 'patch', patch: { conversations: list.conversations } }))
             .catch(() => undefined);
+          return Boolean(result.taskId);
         } catch (error) {
-          dispatch({
-            type: 'patch',
-            patch: {
-              busy: false,
-              runStatus: 'failed',
-              runSummary: error instanceof Error ? error.message : String(error),
-              progress: undefined,
-            },
-          });
+          if (stateRef.current.activeWorkspaceId === workspaceId && stateRef.current.conversationId === current.conversationId) {
+            dispatch({ type: 'patch', patch: { busy: false, runStatus: 'failed', progress: undefined,
+              messages: current.messages, runSummary: error instanceof Error ? error.message : String(error) } });
+          }
           setError(error);
-        }
+          return false;
+        } finally { sending.current.delete(workspaceId); }
       },
 
       cancel: async () => {
@@ -604,10 +308,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
       },
 
       respondApproval: async (approvalId, granted) => {
-        dispatch({
-          type: 'patch',
-          patch: { approvals: stateRef.current.approvals.filter((a) => a.id !== approvalId) },
-        });
         try {
           await rpc('approval.respond', { approvalId, granted });
         } catch (error) {
@@ -632,7 +332,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         const workspaceId = stateRef.current.activeWorkspaceId;
         if (!workspaceId) return;
         try {
-          await rpc('file.restore', { workspaceId, path: change.path, content: change.before });
+          await rpc('file.restore', { workspaceId, path: change.path, content: change.before, expectedContent: change.after });
           dispatch({
             type: 'patch',
             patch: {
@@ -655,8 +355,49 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
             type: 'patch',
             patch: {
               workspaces: [workspace, ...stateRef.current.workspaces.filter((w) => w.id !== workspace.id)],
+
+            },
+          });
+          await selectConversation(workspace.id);
+          return workspace;
+        } catch (error) {
+          setError(error);
+          return null;
+        }
+      },
+
+      selectWorkspace: async (id) => {
+        try { await selectConversation(id, undefined, true); } catch (error) { setError(error); }
+      },
+
+      startThread: async (projectWorkspaceId, input = {}) => {
+        try {
+          const result = await rpc('worktree.create', {
+            workspaceId: projectWorkspaceId,
+            ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+            ...(input.baseRef?.trim() ? { baseRef: input.baseRef.trim() } : {}),
+          });
+          const workspace: Workspace = result.workspace;
+          dispatch({
+            type: 'patch',
+            patch: {
+              worktreeThreads: [
+                workspace,
+                ...stateRef.current.worktreeThreads.filter((item) => item.id !== workspace.id),
+              ],
               activeWorkspaceId: workspace.id,
+              activeTaskId: undefined,
+              conversationId: undefined,
+              messages: [],
+              streaming: '',
+              activity: [],
               fileChanges: [],
+              busy: false,
+              nav: 'chat',
+              runStatus: 'idle',
+              runSummary: undefined,
+              progress: undefined,
+              focusFile: undefined,
             },
           });
           return workspace;
@@ -666,23 +407,49 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         }
       },
 
-      selectWorkspace: async (id) => {
+      openThread: async (workspaceId) => {
+        try { await selectConversation(workspaceId, undefined, true); } catch (error) { setError(error); }
+      },
+
+      removeThread: async (workspaceId, deleteBranch = false) => {
         try {
-          const workspace = await rpc('workspace.select', { workspaceId: id });
+          const result = await rpc('worktree.remove', { workspaceId, deleteBranch });
+          const remaining = stateRef.current.worktreeThreads.filter((item) => item.id !== workspaceId);
+          const wasActive = stateRef.current.activeWorkspaceId === workspaceId;
           dispatch({
             type: 'patch',
             patch: {
-              activeWorkspaceId: workspace.id,
-              conversationId: undefined,
-              messages: [],
-              streaming: '',
-              activity: [],
-              fileChanges: [],
-              runStatus: 'idle',
-              runSummary: undefined,
-              progress: undefined,
+              worktreeThreads: remaining,
+              ...(wasActive
+                ? {
+                    activeWorkspaceId: result.parentId,
+                    activeTaskId: undefined,
+                    conversationId: undefined,
+                    messages: [],
+                    streaming: '',
+                    activity: [],
+                    fileChanges: [],
+                    busy: false,
+                    runStatus: 'idle' as const,
+                    runSummary: undefined,
+                    progress: undefined,
+                  }
+                : {}),
+              notice: deleteBranch
+                ? `Thread and branch ${result.branch} removed.`
+                : `Thread removed. Branch ${result.branch} was kept.`,
             },
           });
+          void refreshTasks().catch(() => undefined);
+        } catch (error) {
+          setError(error);
+        }
+      },
+
+      refreshThreads: async () => {
+        try {
+          const result = await rpc('worktree.list', {});
+          dispatch({ type: 'patch', patch: { worktreeThreads: result.threads } });
         } catch (error) {
           setError(error);
         }
@@ -733,13 +500,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         await refreshProviders();
         dispatch({
           type: 'patch',
-          patch: { notice: 'Model roles saved.', settings: { ...(stateRef.current.settings as Settings), roles } },
+          patch: { settings: { ...(stateRef.current.settings as Settings), roles } },
         });
       },
 
       removeProvider: async (providerId) => {
         await rpc('provider.remove', { providerId });
         await refreshProviders();
+        const settings = await rpc('settings.get');
+        dispatch({ type: 'patch', patch: { settings } });
       },
 
       updateSettings: async (patch) => {
@@ -815,23 +584,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
 
       openConversation: async (conversationId) => {
         try {
-          const result = await rpc('conversation.messages', { conversationId });
-          dispatch({
-            type: 'patch',
-            patch: {
-              conversationId,
-              messages: result.messages,
-              streaming: '',
-              activity: [],
-              nav: 'chat',
-              runStatus: 'idle',
-              runSummary: undefined,
-              progress: undefined,
-            },
-          });
-        } catch (error) {
-          setError(error);
-        }
+          const conversation = stateRef.current.conversations.find((item) => item.id === conversationId);
+          if (!conversation) throw new Error('Conversation not found. Reopen the project to refresh its history.');
+          await selectConversation(conversation.workspaceId, conversationId);
+        } catch (error) { setError(error); }
       },
     }),
     [state, refreshProviders, refreshTasks]

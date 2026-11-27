@@ -17,7 +17,7 @@ export function isTauri(): boolean {
 function assertTauri(): void {
   if (!isTauri()) {
     throw new Error(
-      'The Eva runtime is only available inside the desktop shell. Run `bun run desktop:tauri dev` instead of opening the Vite URL in a browser.'
+      'The Eva runtime is only available inside the desktop shell. Run `bun run desktop:tauri:dev` instead of opening the Vite URL in a browser.'
     );
   }
 }

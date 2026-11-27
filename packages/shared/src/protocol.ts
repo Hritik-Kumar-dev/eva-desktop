@@ -51,6 +51,14 @@ export const workspaceProjectInfoSchema = z.object({
   projectTypes: z.array(z.string()),
 });
 
+export const workspaceWorktreeSchema = z.object({
+  /** Project workspace this thread was branched from. */
+  parentId: z.string(),
+  parentRoot: z.string(),
+  branch: z.string(),
+  baseRef: z.string(),
+});
+
 export const workspaceSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -59,11 +67,14 @@ export const workspaceSchema = z.object({
   lastOpenedAt: z.number(),
   git: gitInfoSchema,
   project: workspaceProjectInfoSchema,
+  /** Present when this workspace is an isolated parallel thread. */
+  worktree: workspaceWorktreeSchema.optional(),
 });
 
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type GitInfo = z.infer<typeof gitInfoSchema>;
 export type WorkspaceProjectInfo = z.infer<typeof workspaceProjectInfoSchema>;
+export type WorkspaceWorktree = z.infer<typeof workspaceWorktreeSchema>;
 
 export const approvalViewSchema = z.object({
   id: z.string(),
@@ -166,6 +177,18 @@ export const paramsSchemas = {
   'workspace.remove': z.object({ workspaceId: z.string() }).strict(),
   'workspace.select': z.object({ workspaceId: z.string() }).strict(),
 
+  'worktree.create': z
+    .object({
+      workspaceId: z.string(),
+      name: z.string().min(1).max(60).optional(),
+      baseRef: z.string().min(1).max(200).optional(),
+    })
+    .strict(),
+  'worktree.list': z.object({ workspaceId: z.string().optional() }).strict(),
+  'worktree.remove': z
+    .object({ workspaceId: z.string(), deleteBranch: z.boolean().optional() })
+    .strict(),
+
   'provider.upsert': z
     .object({
       id: z.string().optional(),
@@ -210,6 +233,7 @@ export const paramsSchemas = {
     .strict(),
   'task.get': z.object({ taskId: z.string() }).strict(),
 
+  'approval.list': empty,
   'approval.respond': z
     .object({ approvalId: z.string(), granted: z.boolean(), reason: z.string().max(500).optional() })
     .strict(),
@@ -276,6 +300,7 @@ export const paramsSchemas = {
       workspaceId: z.string(),
       path: z.string().min(1),
       content: z.string().nullable(),
+      expectedContent: z.string().nullable(),
     })
     .strict(),
 

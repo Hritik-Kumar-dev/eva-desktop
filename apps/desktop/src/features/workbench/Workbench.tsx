@@ -58,7 +58,9 @@ function errorMessage(reason: unknown): string {
 export function Workbench({ mode }: { mode: 'explorer' | 'source-control' }): JSX.Element {
   const { state, setNav } = useApp();
   const workspaceId = state.activeWorkspaceId ?? null;
-  const workspace = state.workspaces.find((item) => item.id === workspaceId);
+  const workspace =
+    state.workspaces.find((item) => item.id === workspaceId) ??
+    state.worktreeThreads.find((item) => item.id === workspaceId);
 
   const [width, setWidth] = useState(() =>
     Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, readNumber('eva.workbench.width', 268)))

@@ -19,6 +19,7 @@ interface WorkspaceRow {
   root: string;
   git_json: string;
   project_json: string;
+  worktree_json: string | null;
   created_at: number;
   last_opened_at: number;
 }
@@ -153,13 +154,14 @@ export class EvaDatabase {
   upsertWorkspace(workspace: Workspace): void {
     this.db
       .query(
-        `INSERT INTO workspaces (id, name, root, git_json, project_json, created_at, last_opened_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO workspaces (id, name, root, git_json, project_json, worktree_json, created_at, last_opened_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            root = excluded.root,
            git_json = excluded.git_json,
            project_json = excluded.project_json,
+           worktree_json = excluded.worktree_json,
            last_opened_at = excluded.last_opened_at`
       )
       .run(
@@ -168,6 +170,7 @@ export class EvaDatabase {
         workspace.root,
         JSON.stringify(workspace.git),
         JSON.stringify(workspace.project),
+        workspace.worktree ? JSON.stringify(workspace.worktree) : null,
         workspace.createdAt,
         workspace.lastOpenedAt
       );
@@ -191,6 +194,9 @@ export class EvaDatabase {
         entryPoints: [],
         projectTypes: [],
       }),
+      ...(row.worktree_json
+        ? { worktree: parseJson(row.worktree_json, undefined as Workspace['worktree']) }
+        : {}),
       createdAt: row.created_at,
       lastOpenedAt: row.last_opened_at,
     }));
@@ -266,9 +272,14 @@ export class EvaDatabase {
     return record;
   }
 
+  interruptRunningTasks(): void {
+    this.db.query(`UPDATE tasks SET status = 'cancelled', summary = 'Interrupted by runtime restart',
+      updated_at = ?, completed_at = ? WHERE status IN ('running', 'waiting_approval')`).run(Date.now(), Date.now());
+  }
+
   listMessages(conversationId: string, limit = 200): ChatMessageRecord[] {
     const rows = this.db
-      .query('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?')
+      .query('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
       .all(conversationId, limit) as MessageRow[];
     return rows.reverse().map((row) => ({
       id: row.id,
@@ -361,9 +372,9 @@ export class EvaDatabase {
   listTasks(workspaceId?: string, limit = 50): TaskRecord[] {
     const rows = workspaceId
       ? (this.db
-          .query('SELECT * FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?')
+          .query('SELECT * FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
           .all(workspaceId, limit) as TaskRow[])
-      : (this.db.query('SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?').all(limit) as TaskRow[]);
+      : (this.db.query('SELECT * FROM tasks ORDER BY created_at DESC, rowid DESC LIMIT ?').all(limit) as TaskRow[]);
     return rows.map((row) => this.toTask(row));
   }
 
@@ -490,7 +501,14 @@ export class EvaDatabase {
   }
 
   removeProvider(id: string): void {
-    this.db.query('DELETE FROM providers WHERE id = ?').run(id);
+    this.transaction(() => {
+      this.db.query('DELETE FROM providers WHERE id = ?').run(id);
+      const roles = this.getModelRoles();
+      for (const role of Object.keys(roles) as Array<keyof typeof roles>) {
+        if (roles[role]?.providerId === id) delete roles[role];
+      }
+      this.setModelRoles(roles);
+    });
   }
 
   /* ---------------------------- model settings -------------------------- */

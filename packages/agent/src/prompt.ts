@@ -1,5 +1,5 @@
 import os from 'node:os';
-import type { AutonomyPreset, Workspace } from '@eva/shared';
+import type { AutonomyPreset, Workspace, WorkspaceWorktree } from '@eva/shared';
 
 export interface InstructionFile {
   path: string;
@@ -13,6 +13,7 @@ export interface SystemPromptInput {
   memories?: Array<{ kind: string; text: string }>;
   model?: string;
   quickChat?: boolean;
+  worktree?: WorkspaceWorktree;
 }
 
 const MAX_INSTRUCTION_CHARS = 12_000;
@@ -46,6 +47,13 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
     : '';
 
   const quickChat = input.quickChat === true;
+  const worktree = input.worktree;
+  const worktreeLine = worktree
+    ? `\n- Parallel thread: isolated git worktree on branch ${worktree.branch} (base ${worktree.baseRef}) of ${worktree.parentRoot}`
+    : '';
+  const worktreeSection = worktree
+    ? `\n## Parallel thread\nYou are working in an isolated worktree, not the project checkout. Other threads may be running in parallel on other branches. Keep every change on this branch, commit here when asked, and never modify files outside ${workspace.root}.\n`
+    : '';
 
   return `You are Eva, a coding agent running locally on the user's Linux machine. You ${quickChat ? 'are in a general chat with no project selected' : 'work inside one approved workspace'} and you make real changes to real files.
 
@@ -56,7 +64,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 - Languages: ${workspace.project.languages.join(', ') || 'unknown'}
 - Test commands: ${workspace.project.testCommands.join(' | ') || 'none detected'}
 - Build commands: ${workspace.project.buildCommands.join(' | ') || 'none detected'}
-- ${gitLine}
+- ${gitLine}${worktreeLine}
 - Autonomy preset: ${autonomy}
 ${input.model ? `- Model: ${input.model}\n` : ''}
 ## How to work
@@ -75,7 +83,7 @@ ${input.model ? `- Model: ${input.model}\n` : ''}
 - Be concise and concrete. Reference files by relative path.
 - Explain significant decisions briefly; do not narrate every command.
 - Report blockers honestly instead of inventing results.
-${quickChat ? '\n## Quick chat\nNo project is selected. Answer general questions, and only touch files when the user gives you an explicit path. Use write_absolute_file for those files.\n' : ''}${memories}
+${quickChat ? '\n## Quick chat\nNo project is selected. Answer general questions, and only touch files when the user gives you an explicit path. Use write_absolute_file for those files.\n' : ''}${worktreeSection}${memories}
 ## Project instructions${instructions || '\nNone found (no AGENTS.md or CLAUDE.md in the workspace).'}
 `;
 }

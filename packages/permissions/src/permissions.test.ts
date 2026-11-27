@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { isSensitivePath, resolveInsideWorkspace } from './paths.js';
+import { isSensitivePath, resolveAbsolutePath, resolveInsideWorkspace } from './paths.js';
 import { assessCommand, decide, isDestructiveCommand } from './policy.js';
 import { ApprovalStore, fingerprintAction, stableStringify } from './approval.js';
 
@@ -73,6 +73,35 @@ describe('workspace boundary', () => {
   test('denies sensitive system directories', () => {
     expect(isSensitivePath('/etc/shadow')).toBe(true);
     expect(isSensitivePath('/proc/self/environ')).toBe(true);
+  });
+});
+
+describe('absolute paths outside the workspace', () => {
+  test('allows an explicit absolute file outside the workspace', async () => {
+    const target = path.join(outside, 'notes', 'todo.md');
+    const result = await resolveAbsolutePath(target);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.absolutePath).toBe(target);
+      expect(result.relativePath).toBe('todo.md');
+    }
+  });
+
+  test('rejects relative paths', async () => {
+    const result = await resolveAbsolutePath('notes/todo.md');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('invalid_path');
+  });
+
+  test('rejects empty paths and null bytes', async () => {
+    expect((await resolveAbsolutePath('')).ok).toBe(false);
+    expect((await resolveAbsolutePath(`${path.join(outside, 'a')}\u0000.txt`)).ok).toBe(false);
+  });
+
+  test('rejects sensitive paths even when explicitly requested', async () => {
+    const result = await resolveAbsolutePath(path.join(os.homedir(), '.ssh', 'id_ed25519'));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('sensitive_path');
   });
 });
 

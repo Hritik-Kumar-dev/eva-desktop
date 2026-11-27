@@ -17,7 +17,7 @@ const SERVICE = 'eva-desktop';
 
 function runSecretTool(args: string[], stdin?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn('secret-tool', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('secret-tool', args, { stdio: ['pipe', 'pipe', 'pipe'], timeout: 10_000, killSignal: 'SIGKILL' });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8');

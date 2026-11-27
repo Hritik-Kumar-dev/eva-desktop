@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "test": "bun test packages apps services",
-    "check-types": "tsc -p tsconfig.json --noEmit",
+    "check-types": "tsc -p tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit",
     "desktop:dev": "bun run --cwd apps/desktop dev",
     "desktop:build": "bun run --cwd apps/desktop build",
     "desktop:tauri": "bun run --cwd apps/desktop tauri",

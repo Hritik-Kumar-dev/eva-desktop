@@ -9,6 +9,7 @@ import { LocalExecutor } from './executor.js';
 import { WorkspaceManager } from './workspace.js';
 
 let root: string;
+let outside: string;
 let bareRemote: string;
 let workspace: Workspace;
 let executor: LocalExecutor;
@@ -18,6 +19,7 @@ const registry = createCodingRegistry();
 
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'eva-tools-'));
+  outside = await mkdtemp(path.join(os.tmpdir(), 'eva-tools-outside-'));
   bareRemote = await mkdtemp(path.join(os.tmpdir(), 'eva-remote-'));
   await mkdir(path.join(root, 'src'), { recursive: true });
   await writeFile(path.join(root, 'src', 'math.ts'), 'export function add(a, b) {\n  return a - b;\n}\n');
@@ -44,6 +46,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
   await rm(bareRemote, { recursive: true, force: true });
 });
 
@@ -123,6 +126,64 @@ describe('filesystem tools', () => {
     const result = await registry.execute('delete_file', { path: 'src' }, context);
     expect(result.ok).toBe(false);
     expect(result.error?.code).toBe('validation');
+  });
+});
+
+describe('absolute file tool', () => {
+  test('rejects a relative path', async () => {
+    const result = await registry.execute(
+      'write_absolute_file',
+      { path: 'notes/todo.md', content: 'x' },
+      context
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe('validation');
+  });
+
+  test('creates an absolute file outside the workspace and reports its parent creation', async () => {
+    const target = path.join(outside, 'notes', 'deep', 'todo.md');
+    const result = await registry.execute(
+      'write_absolute_file',
+      { path: target, content: '# Todo\n' },
+      context
+    );
+    expect(result.ok).toBe(true);
+    const data = result.data as { path: string; before: string | null; after: string; bytes: number };
+    expect(data.path).toBe(target);
+    expect(data.before).toBeNull();
+    expect(data.after).toBe('# Todo\n');
+    expect(data.bytes).toBe(Buffer.byteLength('# Todo\n'));
+    expect(await Bun.file(target).text()).toBe('# Todo\n');
+  });
+
+  test('reports the previous content when overwriting an absolute file', async () => {
+    const target = path.join(outside, 'notes', 'deep', 'todo.md');
+    const result = await registry.execute(
+      'write_absolute_file',
+      { path: target, content: '# Done\n' },
+      context
+    );
+    expect(result.ok).toBe(true);
+    expect((result.data as { before: string | null }).before).toBe('# Todo\n');
+    expect(await Bun.file(target).text()).toBe('# Done\n');
+  });
+
+  test('refuses a sensitive absolute path', async () => {
+    const result = await registry.execute(
+      'write_absolute_file',
+      { path: path.join(os.homedir(), '.ssh', 'eva-do-not-write'), content: 'nope' },
+      context
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe('sensitive_path');
+  });
+
+  test('is classified as high impact and asks for approval', () => {
+    const tool = registry.get('write_absolute_file')!;
+    expect(tool.category).toBe('high_impact');
+    const assessment = tool.assess?.({ path: '/tmp/x.md', content: 'x' }, context);
+    expect(assessment?.title).toBe('Write file outside project');
+    expect(assessment?.paths).toEqual(['/tmp/x.md']);
   });
 });
 

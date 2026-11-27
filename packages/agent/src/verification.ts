@@ -46,7 +46,10 @@ const NEGATED_CLAIM_PATTERN =
 
 function commandOf(args: Record<string, unknown>): string {
   const command = args.command ?? args.cmd ?? args.script;
-  return typeof command === 'string' ? command : '';
+  if (typeof command !== 'string') return '';
+  if (args.shell === true) return command;
+  const argv = Array.isArray(args.args) ? args.args.filter((arg): arg is string => typeof arg === 'string') : [];
+  return [command.replace(/^.*[\\/]/, ''), ...argv].join(' ');
 }
 
 export function isContentMutationCall(call: Pick<VerifiableToolCall, 'name' | 'args'>): boolean {
@@ -62,20 +65,23 @@ export function isVerificationCall(call: Pick<VerifiableToolCall, 'name' | 'args
   if (call.name === 'run_tests' || call.name === 'run_build') return true;
   if (call.name !== 'run_command') return false;
   const command = commandOf(call.args);
-  return commandOf(call.args).length > 0 ? COMMAND_VERIFY_PATTERN.test(command) : false;
+  return COMMAND_VERIFY_PATTERN.test(command) || /^(?:pytest|rspec|tsc|vitest|jest)(?:\s|$)|^python3?\s+-m\s+pytest(?:\s|$)|^cargo\s+check(?:\s|$)/i.test(command);
 }
 
 export function checkCompletion(summary: CompletionSummary): CompletionCheckResult {
   const successful = summary.toolCalls.filter((call) => call.ok);
 
   const mutations = successful.filter(isContentMutationCall);
-  const verifications = successful.filter(isVerificationCall);
+  const lastMutation = summary.toolCalls.findLastIndex((call) => call.ok && isContentMutationCall(call));
+  // Evidence must cover the final edit. A failed re-run invalidates an earlier pass.
+  const checks = summary.toolCalls.slice(lastMutation + 1).filter((call) => !call.denied && isVerificationCall(call));
+  const verifications = checks.filter((call) => call.ok);
 
   if (mutations.length === 0) {
     return { required: false, verified: true, reason: 'No files were changed in this turn' };
   }
 
-  if (verifications.length > 0) {
+  if (verifications.length > 0 && checks.every((call) => call.ok)) {
     return {
       required: true,
       verified: true,
@@ -89,6 +95,6 @@ export function checkCompletion(summary: CompletionSummary): CompletionCheckResu
   return {
     required: claimsCompletion || mutations.length > 0,
     verified: false,
-    reason: `Changed ${mutations.map((call) => call.name).join(', ')} without running a test, build or check`,
+    reason: checks.some((call) => !call.ok) ? 'A verification command failed after the final edit' : 'No successful test, build or check ran after the final edit',
   };
 }

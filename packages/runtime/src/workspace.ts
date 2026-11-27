@@ -2,8 +2,8 @@
 // project code, so opening a repository cannot execute it.
 
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { access, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -204,14 +204,55 @@ export async function detectGit(root: string): Promise<GitInfo> {
 
 export interface WorkspaceManagerOptions {
   db?: EvaDatabase;
+  /** Parent directory for every parallel-thread worktree. */
+  worktreesRoot?: string;
+}
+
+function slugify(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return slug || 'thread';
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await access(target);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class WorkspaceManager {
   private readonly workspaces = new Map<string, Workspace>();
   private readonly db?: EvaDatabase;
+  private readonly worktreesRoot: string;
 
   constructor(options: WorkspaceManagerOptions = {}) {
     this.db = options.db;
+    this.worktreesRoot = options.worktreesRoot ?? path.join(os.tmpdir(), 'eva-worktrees');
+  }
+
+  /** Worktree threads, optionally scoped to the project they were branched from. */
+  worktreeThreads(parentId?: string): Workspace[] {
+    return this.list().filter(
+      (workspace) =>
+        workspace.worktree !== undefined &&
+        (parentId === undefined || workspace.worktree.parentId === parentId)
+    );
+  }
+
+  /** Same list with freshly detected git state, for live thread cards. */
+  async inspectWorktreeThreads(parentId?: string): Promise<Workspace[]> {
+    return Promise.all(
+      this.worktreeThreads(parentId).map(async (thread) => ({
+        ...thread,
+        git: await detectGit(thread.root),
+      }))
+    );
   }
 
   hydrate(): void {
@@ -297,6 +338,107 @@ export class WorkspaceManager {
   remove(id: string): void {
     this.workspaces.delete(id);
     this.db?.removeWorkspace(id);
+  }
+
+  /**
+   * Creates an isolated git worktree on a new branch and registers it as a
+   * workspace, so a thread can run the agent in parallel without touching the
+   * project checkout or any other thread.
+   */
+  async createWorktree(
+    parentId: string,
+    input: { name?: string; baseRef?: string } = {}
+  ): Promise<Workspace> {
+    const parent = this.require(parentId);
+    if (parent.worktree) {
+      throw new EvaError('validation', 'Start a parallel thread from a project, not from another thread');
+    }
+    const git = await detectGit(parent.root);
+    if (!git.isRepository) {
+      throw new EvaError('validation', 'Parallel threads require a git repository');
+    }
+
+    const baseRef = input.baseRef?.trim() || git.branch || 'HEAD';
+    const verified = await runGit(parent.root, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
+    if (!verified) {
+      throw new EvaError('validation', `Unknown base branch or ref: ${baseRef}`);
+    }
+
+    const label = input.name?.trim().slice(0, 60) || `Thread ${this.worktreeThreads(parent.id).length + 1}`;
+    const slug = slugify(label);
+
+    let branch = '';
+    let target = '';
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const suffix = randomBytes(2).toString('hex');
+      branch = `eva/${slug}-${suffix}`;
+      target = path.join(this.worktreesRoot, parent.id, `${slug}-${suffix}`);
+      const branchTaken = await runGit(parent.root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+      if (!branchTaken && !(await pathExists(target))) break;
+    }
+
+    await mkdir(path.join(this.worktreesRoot, parent.id), { recursive: true });
+    try {
+      await execFileAsync('git', ['worktree', 'add', '-b', branch, target, baseRef], {
+        cwd: parent.root,
+        timeout: 120_000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      });
+    } catch (error) {
+      const detail = (error as { stderr?: string }).stderr?.trim();
+      throw new EvaError('tool_failed', detail || (error instanceof Error ? error.message : 'git worktree add failed'));
+    }
+
+    const root = await realpath(target);
+    const workspace: Workspace = {
+      id: randomUUID(),
+      name: label,
+      root,
+      createdAt: Date.now(),
+      lastOpenedAt: Date.now(),
+      git: await detectGit(root),
+      project: await detectProject(root),
+      worktree: { parentId: parent.id, parentRoot: parent.root, branch, baseRef },
+    };
+    this.workspaces.set(workspace.id, workspace);
+    this.persist(workspace);
+    return workspace;
+  }
+
+  /** Removes a thread's worktree. The branch is kept unless explicitly deleted. */
+  async removeWorktree(id: string, options: { deleteBranch?: boolean } = {}): Promise<{ parentId: string; branch: string }> {
+    const workspace = this.require(id);
+    const meta = workspace.worktree;
+    if (!meta) throw new EvaError('validation', 'That workspace is not a parallel thread');
+
+    try {
+      await execFileAsync('git', ['worktree', 'remove', '--force', workspace.root], {
+        cwd: meta.parentRoot,
+        timeout: 60_000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      });
+    } catch {
+      // A manually deleted folder leaves stale admin data; prune below.
+      await execFileAsync('git', ['worktree', 'prune'], {
+        cwd: meta.parentRoot,
+        timeout: 60_000,
+        windowsHide: true,
+      }).catch(() => undefined);
+    }
+
+    const managedRoot = path.resolve(this.worktreesRoot) + path.sep;
+    if (path.resolve(workspace.root).startsWith(managedRoot)) {
+      await rm(workspace.root, { recursive: true, force: true }).catch(() => undefined);
+    }
+
+    if (options.deleteBranch) {
+      await runGit(meta.parentRoot, ['branch', '-D', meta.branch]);
+    }
+
+    this.remove(id);
+    return { parentId: meta.parentId, branch: meta.branch };
   }
 
   touch(id: string): Workspace {
