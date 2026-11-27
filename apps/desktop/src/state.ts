@@ -232,6 +232,8 @@ function applyEvent(state: State, event: EvaEvent): State {
         busy: true,
         activeTaskId: event.taskId,
         conversationId: event.conversationId,
+        messages: state.messages.at(-1)?.role === 'user' && state.messages.at(-1)?.content === event.goal ? state.messages
+          : [...state.messages, { id: `voice-${event.taskId}`, conversationId: event.conversationId, role: 'user', content: event.goal, createdAt: Date.now() }],
         activity: [],
         fileChanges: [],
         streaming: '',
@@ -446,7 +448,7 @@ function routeEvent(state: State, event: EvaEvent): State {
   const taskId = 'taskId' in event ? event.taskId : undefined;
   const conversationId = event.type === 'task.started' ? event.conversationId : taskId ? state.taskConversations[taskId] : undefined;
   const workspaceId = event.type === 'task.started' ? event.workspaceId : taskId ? state.taskWorkspaces[taskId] : undefined;
-  const startingHere = event.type === 'task.started' && workspaceId === state.activeWorkspaceId && state.busy && !state.activeTaskId;
+  const startingHere = event.type === 'task.started' && workspaceId === state.activeWorkspaceId && ((state.busy && !state.activeTaskId) || !state.conversationId);
   if (!conversationId || !workspaceId || conversationId === state.conversationId || startingHere) return applyEvent(state, event);
   const background = applyEvent({ ...state, ...emptyView(), ...state.conversationViews[conversationId],
     activeWorkspaceId: workspaceId, conversationId, activeTaskId: taskId }, event);

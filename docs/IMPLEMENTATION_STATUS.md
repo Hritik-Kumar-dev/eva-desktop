@@ -4,6 +4,21 @@ Last updated: 2026-11-28
 
 This file records what is implemented and **actually verified**, and what is not. It is updated as the project evolves.
 
+## Voice, integrations, and project continuity (2026-11-28)
+
+Implemented:
+- Full-access mode with explicit tool approval bypass and cross-project filesystem/command access, within normal OS permissions.
+- Project-grouped chats, responsive project cards, selected-conversation restoration, provider-neutral tool checkpoints, bounded prompt history and searchable complete conversation archives.
+- A real embedded Chromium viewport shared with agent browser tools, project tabs, persistent browser profile, interactive keyboard/mouse input and downloads.
+- Real PTY terminals, reused per project while navigating, and a live inline diff panel covering command/terminal edits as well as tool edits.
+- Configurable stdio/Streamable HTTP/SSE MCP clients, keyring secrets, tool discovery, enable/disable/reconnect/remove controls.
+- Local multilingual Whisper transcription and Piper speech, configured-provider API transcription and speech, optional fallback, spoken replies and permission prompts, voice approval responses, cancellation and per-project drafts.
+- Configurable global voice shortcut: compositor-owned GNOME binding (including Wayland), native X11 shortcut, and a single-instance `--voice-toggle` entry point. Microphone capture runs in the runtime while the window is minimized.
+
+Verified: 200 tests pass (including voice tests), 3 PostgreSQL tests skipped; TypeScript, Vite build, Rust check and compiled runtime build pass. Real PTY input/resize/reuse, Chromium navigation/rendering/form interaction, project-tab isolation, stdio MCP tool execution and keyring separation, restart context and approval policy have automated coverage. `scripts/smoke-voice.ts` generated a sample with Piper and successfully transcribed and played speech using **both local models and the configured OpenAI API**. Local setup pins PyAV 16.0.1 to avoid an incompatible newer API. On the running GNOME app, Ctrl+Space was registered and its single-instance command started microphone recording while the window was minimized; cancelling stopped capture and removed the clip. A physical keyboard press was not synthesized on Wayland.
+
+Current limitations: non-GNOME Wayland needs a system keyboard binding; local voice downloads require internet once; API voice needs compatible speech endpoints; Piper's installed default voice is English; browser automation uses a headless Chromium viewport and websites may restrict automation; interactive MCP OAuth is not implemented. No new webhook, AppImage install, or native whole-desktop perception verification was performed.
+
 ## Harness cleanup (2026-11-28)
 
 - Replaced the seven-step onboarding flow with provider/model setup. GitHub is optional; local startup does not wait for GitHub restoration, and Ollama does not require a keyring.
@@ -121,7 +136,7 @@ Verified with the default data directory (`~/.local/share/dev.eva.desktop`) and 
 | 3 — Auth and onboarding | Live OAuth verified in the packaged app | OAuth PKCE + accounts + devices + sessions; 8-step onboarding UI; provider setup not completed |
 | 4 — Coding agent | Done locally | workspace containment, fs/search/patch/command tools, approvals, tests |
 | 5 — GitHub workflow | Live PR verified | local git tools with push verification, PR create/status, checks; webhooks implemented but not exercised |
-| 6 — Voice | Not started | architecture leaves room; no audio code yet |
+| 6 — Voice | Implemented and live-tested | local + API speech, global toggle, spoken replies/approvals |
 | 7 — Desktop perception | Not started | no screen capture/AT-SPI/OCR code yet |
 | 8 — Packaging | Configured, not built | icon set, deb/appimage config, sidecar build script, docs |
 
@@ -165,7 +180,7 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 1. **Webhooks are unverified.** The fresh App was created without a webhook (no public URL); `POST /v1/github/webhooks` is implemented and unit-tested but has not received a real delivery. Add a public webhook URL and `GITHUB_WEBHOOK_SECRET` to test it.
 2. **Chrome's external-protocol prompt was bypassed.** The packaged `eva://` handler and single-instance forwarding were exercised directly after a localhost capture; the native Wayland app itself completed login and reached provider setup. Provider configuration, a local chat and approval prompts were exercised separately in the installed app.
 3. **The AppImage deep-link path is untested.** The `.deb` handler and restart were verified; the AppImage desktop entry has not been installed and exercised.
-4. **Voice and desktop perception are not implemented.** No microphone, wake word, STT/TTS, screen capture, AT-SPI or OCR code exists yet. No fake controls are shown for them.
+4. **Whole-desktop perception is not implemented.** Voice and built-in website operation are implemented as described above. Wake-word detection and native desktop AT-SPI/OCR automation are not included.
 5. **No auto-update.** Reinstall to upgrade.
 6. **No DOM-level React component suite.** The conversation reducer has automated regression coverage; rendered setup and desktop navigation are smoke-tested manually.
 7. **SQLite is single-process.** The runtime assumes one instance per data directory; no locking between multiple Eva windows.
@@ -177,4 +192,4 @@ Config, PKCE/HMAC crypto, in-memory and PostgreSQL stores, GitHub OAuth + App se
 2. Add a public webhook URL and verify signed deliveries end-to-end.
 3. Install the AppImage desktop entry and verify its deep-link return; add a signed updater.
 4. Add React tests for approval and onboarding state machines.
-5. Phase 6 voice (push-to-talk first) and Phase 7 perception, without changing the agent core.
+5. Add native desktop perception and broader Wayland shortcut portal support.

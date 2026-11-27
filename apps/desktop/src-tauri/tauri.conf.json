@@ -33,7 +33,7 @@
     "resources": ["binaries/eva-runtime"],
     "linux": {
       "deb": {
-        "depends": ["libsecret-tools"],
+        "depends": ["libsecret-tools", "ffmpeg", "python3-venv"],
         "desktopTemplate": "eva.desktop"
       }
     },

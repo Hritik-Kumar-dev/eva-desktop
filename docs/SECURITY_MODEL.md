@@ -1,132 +1,33 @@
-# Eva Desktop — Security Model
+# Eva Desktop — implemented access model
 
-## 1. Trust boundaries
+## Agent permissions
 
-| Boundary | Trusted? | Controls |
-|---|---|---|
-| React frontend | Low (renderer) | Tauri capabilities restrict commands; no Node/FS access |
-| Tauri Rust shell | Medium | Sidecar spawn only; keyring access; validates IPC payloads |
-| Eva runtime (Bun) | Medium | Workspace containment, approval gate, env filtering |
-| Local workspace | Untrusted content | Path/symlink checks, sensitive-path denylist, no auto-exec of project scripts |
-| Eva cloud API | Untrusted for code | Never receives source, conversations, keys; holds only account/GitHub metadata |
-| Model provider | Untrusted | Only the prompt/tool context the user's agent sends; keys never in prompts |
+The runtime owns tool execution, policy, persistence, and approvals. Presets are `readonly`, `strict`, `balanced`, `trusted`, and `full-access`. New installations default to balanced. Trusted still prompts for external/destructive actions. Full access is an explicit opt-out: every category is allowed and file paths/command working directories can leave the project. It uses the current OS account and does not automatically elevate privileges.
 
-## 2. Secrets
+Scoped filesystem tools use realpath and ancestor checks, reject escaping symlinks, and deny sensitive paths. The explicit absolute-file tool has its own checks. These checks are **not an OS process sandbox**: commands may access resources available to the OS account. Commands are spawned with argv; explicit shell mode is classified as high impact. Their inherited environment is filtered, they have timeouts/output caps, and cancellation terminates their process group. The embedded terminal is an interactive user-controlled shell with the user's environment and permissions.
 
-- AI provider keys and the Eva refresh token live in the Linux keyring via
-  `secret-tool` (runtime) and the `keyring` crate (Tauri). Nothing else.
-- Forbidden stores: SQLite, localStorage, cookies, plaintext JSON/TOML/ENV in the
-  app data dir, logs, crash reports, cloud DB.
-- `providers` rows contain `id`, `kind`, `base_url`, `models`, `enabled` and
-  non-secret options only.
-- Logging pipeline applies `redactSecrets()` to every record: `sk-…`, `ghp_…`,
-  `github_pat_…`, `x-access-token`, AWS keys, `Authorization` headers, JWTs and
-  anything matching a configured key value. Tests assert redaction.
-- `.env` files are for the self-hosted backend only; `.env.example` ships
-  placeholders. The desktop reads no `.env`.
-- Git: Eva never writes `~/.git-credentials`, never stores a GitHub token in a
-  remote URL, and uses the user's existing credential helper or SSH agent.
-  Installation tokens are passed to git only via an ephemeral
-  `GIT_ASKPASS`-style environment for a single approved push, then discarded.
+Approvals bind tool arguments, workspace, and category to a single expiring fingerprint. Cancellation denies pending approvals. After a crash, interrupted tasks are marked cancelled; pending actions are not automatically replayed. Voice can approve/deny when exactly one permission is pending in the capture's project. The permission is spoken and remains visible in the UI.
 
-## 3. Filesystem and process containment
+## Local data and credentials
 
-Every tool call goes through `resolveInsideWorkspace()`:
+Provider API keys, refresh tokens, and MCP env/header credentials are stored in the Linux keyring with `secret-tool`. There is no plaintext credential fallback. Non-secret provider/server settings, conversations, task metadata, and provider-neutral tool context are stored in SQLite. Tool outputs and user-provided content may themselves contain sensitive data; full-access mode does not make them safe to publish.
 
-1. Reject non-relative escapes (`..`, absolute paths outside the workspace).
-2. Resolve `realpath` of the target and its nearest existing ancestor.
-3. Require the resolved path to be inside the realpath of the approved workspace.
-4. Reject symlinks whose target leaves the workspace.
-5. Reject sensitive paths regardless of workspace: `~/.ssh`, `~/.aws`,
-   `~/.gnupg`, `~/.config/eva`, `~/.local/share/keyrings`, browser profiles,
-   `/etc`, `/boot`, `/proc`, `/sys`, `/dev`, `/root`.
+Browser cookies and website storage live in EVA's separate Chromium profile under its data directory. They are not placed in the provider keyring or copied from the user's normal browser. The profile and voice working directories are created with private permissions. Temporary audio clips are removed after processing/cancellation. Local models persist for offline use. Drafts are stored locally by project and conversation.
 
-Process execution:
+## Voice and global shortcuts
 
-- `spawn(binary, argv, { shell: false })`; no string concatenation.
-- Commands run with `cwd` inside the workspace and a filtered environment
-  allowlist. `HOME` is passed, but credential-bearing variables
-  (`GITHUB_TOKEN`, `OPENAI_API_KEY`, `AWS_*`, `SSH_AUTH_SOCK` unless explicitly
-  allowed) are stripped.
-- New process group; timeout and cancellation escalate SIGTERM → SIGKILL.
-- Output caps prevent memory exhaustion; exit code and duration are always
-  reported.
-- Shell execution (`sh -c`) is only available through an explicit flag, is
-  categorised `high`, and always requires approval showing the full command.
+Recording starts only on an explicit microphone button/shortcut and stops on a second toggle, cancellation, or the two-minute limit. Runtime state drives the listening indicator. Beginning capture stops existing playback to avoid transcribing EVA's own response. API voice sends recorded audio or response text to the selected speech-compatible provider. Local voice uses Whisper/Piper after a one-time dependency/model download. Cloud-disable settings apply to cloud speech providers too.
 
-Sensitive workspace operations:
+GNOME uses an EVA-owned custom keyboard binding, preserving unrelated custom bindings. X11 uses the native shortcut plugin. Other Wayland desktops can bind the single-instance command manually. The minimized renderer does not own audio capture: the shortcut reaches the runtime. No wake-word or permanent microphone listener runs.
 
-- `delete_file` / `delete` of directories, `.git`, or more than N files is
-  `high` and requires approval.
-- Force push, remote changes, branch deletion, package installation, and any
-  command matching privileged patterns (`sudo`, `pkexec`, `systemctl`, `mount`,
-  `dd`, `mkfs`) are `high`.
-- Dirty workspace protection: before branch switch/commit/push Eva records
-  `git status` and refuses to discard or overwrite uncommitted user changes.
+## Website and MCP execution
 
-## 4. Approval model
+Chromium runs in a separate profile with its normal browser sandbox. Its CDP endpoint binds loopback on an ephemeral port; other same-user processes should be considered trusted. Renderer input and agent browser actions use the same project tab. Websites are untrusted content. Browser action tools use the external category; full access permits them automatically. Downloads go to the app's downloads directory.
 
-Categories:
+Configured MCP stdio servers execute local commands chosen by the user. HTTP/SSE servers receive configured headers only at their configured endpoint. MCP results enter model context. Servers are trusted integrations, not sandboxed programs; read-only annotations inform tool categorization but are not a security boundary. Missing/broken integrations do not prevent the remaining agent tools from running. Interactive MCP OAuth is not implemented.
 
-| Category | Examples | Default |
-|---|---|---|
-| `read` | list/read/search/git status/diff/log | automatic |
-| `workspace_write` | write/edit/patch/create, create branch, run tests/build | automatic in `balanced` |
-| `high_impact` | delete, force-push, remote change, sensitive path, privileged command, out-of-workspace access, PR creation | approval required |
-| `external` | push, PR, publish, install system package | approval required |
+## IPC and account service
 
-Properties:
+The runtime control channel is parent-owned stdin/stdout NDJSON, with schema validation. The renderer uses Tauri IPC and has no direct Node filesystem/process API. Exposed RPC methods intentionally permit filesystem edits and terminal input, so renderer compromise has access to those capabilities. The runtime does not open a control-network listener; Chromium uses the separate loopback endpoint described above.
 
-- Approval is bound to a **fingerprint**: SHA-256 of canonical JSON
-  `{tool, args (normalised paths), workspaceId, category}`. Granting one action
-  never authorises another.
-- Approvals are single-use, have a TTL, can be rejected, and are recorded in
-  `approvals` with actor, timestamp and outcome.
-- A pending approval holds the tool call; cancelling the task resolves it as
-  denied. Runtime crash invalidates pending approvals (they are not replayed).
-- The UI shows tool, exact command/args, affected paths, reason, risk and
-  expected result. Rejecting prevents execution — asserted by test.
-- Presets `readonly` / `strict` / `balanced` / `trusted` change which categories
-  auto-approve. `trusted` still requires approval for `external` and destructive
-  operations; force-push always requires approval, even in `trusted`, and is
-  never automatic.
-
-## 5. Network and local services
-
-- The runtime does not listen on any port. IPC is stdin/stdout NDJSON owned by
-  the Tauri parent. No auth token is needed because there is no network surface,
-  and no other process can attach to the pipe.
-- Outbound calls: the configured model provider, the configured Eva API, and
-  GitHub (via the backend or the user's git). No telemetry is sent by default.
-- The cloud API validates `Content-Type`, body size, OAuth `state`, PKCE
-  verifier/challenge, GitHub webhook HMAC (`X-Hub-Signature-256`), and uses
-  constant-time comparisons.
-- CORS is disabled/allowlisted; cookies are not used for the desktop client.
-
-## 6. Cloud backend
-
-- Session tokens: 32 random bytes, returned once, stored as SHA-256 hash with
-  expiry and device binding. Refresh tokens rotate and are revocable.
-- GitHub App private key: backend only, loaded from a file or secret env var,
-  never logged. Installation tokens are minted per request, cached ≤ 50 minutes,
-  and scoped to the installation.
-- Ownership check on every remote operation: the installation must belong to the
-  authenticated user's account.
-- Webhooks: HMAC verified before parsing; replay protection via delivery id
-  uniqueness.
-- No source code, patches, conversation content, AI keys or local paths are
-  accepted by the API. Schema has no columns for them.
-- Rate limiting and request size limits on auth and webhook routes.
-
-## 7. Known gaps at this milestone
-
-- GitHub OAuth, App installation and PR creation are implemented but have not
-  been exercised against live GitHub because no client id/secret or App key is
-  configured in this environment. They are not claimed as verified.
-- Local model execution (Ollama) is implemented over HTTP but untested here
-  because no Ollama daemon is running.
-- Voice and desktop perception are not implemented; their future permission
-  model (mic indicator, portal prompts, progressive consent) is specified but
-  unenforced because the features do not exist.
-- The packaged app's code-signing/notarisation story for Linux distribution is
-  documented, not implemented.
+The account/GitHub service receives account and repository integration data, not chat context, local code, terminal output, or provider credentials. Model requests go directly to the configured model provider. Git uses the user's ambient credential helper/SSH agent. OAuth uses state/PKCE; refresh tokens rotate; webhooks validate HMAC and delivery IDs. Historical verification and remaining packaging/webhook limitations are in IMPLEMENTATION_STATUS.md.

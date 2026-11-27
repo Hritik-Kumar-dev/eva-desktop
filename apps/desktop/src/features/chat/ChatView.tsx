@@ -19,7 +19,17 @@ export function ChatView(): JSX.Element {
     setRoles,
     startQuickChat,
   } = useApp();
-  const [draft, setDraft] = useState('');
+  const draftKey = `eva.chat.draft.${state.activeWorkspaceId ?? 'none'}.${state.conversationId ?? 'new'}`;
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draft = drafts[draftKey] ?? (() => { try { return window.localStorage.getItem(draftKey) ?? ''; } catch { return ''; } })();
+  const setDraft = (value: string) => {
+    setDrafts((all) => ({ ...all, [draftKey]: value }));
+    try { window.localStorage.setItem(draftKey, value); } catch {}
+  };
+  useEffect(() => {
+    const receive = (event: Event) => { const detail = (event as CustomEvent<{ key: string; text: string }>).detail; setDrafts((all) => ({ ...all, [detail.key]: detail.text })); };
+    window.addEventListener('eva-voice-draft', receive); return () => window.removeEventListener('eva-voice-draft', receive);
+  }, []);
   const [showTools, setShowTools] = useState(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);

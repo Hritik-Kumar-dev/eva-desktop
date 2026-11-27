@@ -169,6 +169,13 @@ const empty = z.object({}).strict();
 export const paramsSchemas = {
   'runtime.hello': empty,
   'runtime.health': empty,
+  'voice.status': empty,
+  'voice.configure': z.object({ config: z.record(z.unknown()) }).strict(),
+  'voice.toggle': empty,
+  'voice.cancel': empty,
+  'voice.stopSpeaking': empty,
+  'voice.setupLocal': empty,
+  'voice.test': empty,
   'mcp.list': empty,
   'mcp.save': z.object({ config: z.record(z.unknown()) }).strict(),
   'mcp.remove': z.object({ id: z.string() }).strict(),
@@ -248,6 +255,7 @@ export const paramsSchemas = {
     .object({ approvalId: z.string(), granted: z.boolean(), reason: z.string().max(500).optional() })
     .strict(),
 
+  'conversation.activate': z.object({ workspaceId: z.string(), conversationId: z.string().nullable() }).strict(),
   'conversation.resume': z.object({ workspaceId: z.string() }).strict(),
   'conversation.list': z
     .object({ workspaceId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() })
@@ -544,7 +552,8 @@ export const eventSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('auth.state'), state: authStateSchema }),
   z.object({ type: z.literal('github.connected'), installationId: z.string() }),
-  z.object({ type: z.literal('voice.state'), state: z.string() }),
+  z.object({ type: z.literal('voice.state'), state: z.string(), message: z.string().optional() }),
+  z.object({ type: z.literal('voice.transcript'), workspaceId: z.string(), conversationId: z.string().optional(), text: z.string(), sent: z.boolean() }),
 ]);
 
 export type ApprovalView = z.infer<typeof approvalViewSchema>;

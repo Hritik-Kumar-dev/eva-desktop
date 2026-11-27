@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
@@ -84,7 +85,8 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .path()
         .app_data_dir()
         .map_err(|error| format!("cannot resolve the app data directory: {error}"))?;
-    std::fs::create_dir_all(&dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
     Ok(dir)
 }
 
@@ -180,86 +182,86 @@ fn read_stdout(
     stdout: tokio::process::ChildStdout,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
-    let mut lines = BufReader::new(stdout).lines();
-    loop {
-        match lines.next_line().await {
-            Ok(Some(line)) => {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<Value>(&line) {
-                    Ok(frame) => route_frame(&app, &shared, frame),
-                    Err(error) => {
-                        let _ = app.emit(
-                            "eva://event",
-                            json!({
-                                "type": "runtime.error",
-                                "code": "invalid_frame",
-                                "message": format!("Runtime produced invalid JSON: {error}")
-                            }),
-                        );
+        let mut lines = BufReader::new(stdout).lines();
+        loop {
+            match lines.next_line().await {
+                Ok(Some(line)) => {
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    match serde_json::from_str::<Value>(&line) {
+                        Ok(frame) => route_frame(&app, &shared, frame),
+                        Err(error) => {
+                            let _ = app.emit(
+                                "eva://event",
+                                json!({
+                                    "type": "runtime.error",
+                                    "code": "invalid_frame",
+                                    "message": format!("Runtime produced invalid JSON: {error}")
+                                }),
+                            );
+                        }
                     }
                 }
-            }
-            Ok(None) => break,
-            Err(error) => {
-                shared.set_detail(format!("runtime stdout error: {error}"));
-                break;
+                Ok(None) => break,
+                Err(error) => {
+                    shared.set_detail(format!("runtime stdout error: {error}"));
+                    break;
+                }
             }
         }
-    }
 
-    shared.running.store(false, Ordering::SeqCst);
-    *shared.stdin.lock().await = None;
-    shared.fail_pending("The Eva runtime stopped");
+        shared.running.store(false, Ordering::SeqCst);
+        *shared.stdin.lock().await = None;
+        shared.fail_pending("The Eva runtime stopped");
 
-    if shared.shutting_down.load(Ordering::SeqCst) {
-        return;
-    }
-
-    let _ = app.emit(
-        "eva://event",
-        json!({
-            "type": "runtime.error",
-            "code": "runtime_crashed",
-            "message": "The local runtime stopped unexpectedly. Restarting…"
-        }),
-    );
-
-    for attempt in 1..=MAX_RESTARTS {
-        tokio::time::sleep(Duration::from_millis(400 * attempt as u64)).await;
         if shared.shutting_down.load(Ordering::SeqCst) {
             return;
         }
-        match spawn_runtime(&app, shared.clone()).await {
-            Ok(()) => {
-                shared.restarts.fetch_add(1, Ordering::SeqCst);
-                shared.set_detail("runtime restarted");
-                let _ = app.emit(
-                    "eva://event",
-                    json!({
-                        "type": "runtime.error",
-                        "code": "runtime_restarted",
-                        "message": "The local runtime was restarted."
-                    }),
-                );
+
+        let _ = app.emit(
+            "eva://event",
+            json!({
+                "type": "runtime.error",
+                "code": "runtime_crashed",
+                "message": "The local runtime stopped unexpectedly. Restarting…"
+            }),
+        );
+
+        for attempt in 1..=MAX_RESTARTS {
+            tokio::time::sleep(Duration::from_millis(400 * attempt as u64)).await;
+            if shared.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
-            Err(error) => {
-                shared.set_detail(error);
+            match spawn_runtime(&app, shared.clone()).await {
+                Ok(()) => {
+                    shared.restarts.fetch_add(1, Ordering::SeqCst);
+                    shared.set_detail("runtime restarted");
+                    let _ = app.emit(
+                        "eva://event",
+                        json!({
+                            "type": "runtime.error",
+                            "code": "runtime_restarted",
+                            "message": "The local runtime was restarted."
+                        }),
+                    );
+                    return;
+                }
+                Err(error) => {
+                    shared.set_detail(error);
+                }
             }
         }
-    }
 
-    shared.set_detail("runtime failed to restart");
-    let _ = app.emit(
-        "eva://event",
-        json!({
-            "type": "runtime.error",
-            "code": "runtime_unavailable",
-            "message": "The local runtime could not be restarted. Restart Eva Desktop."
-        }),
-    );
+        shared.set_detail("runtime failed to restart");
+        let _ = app.emit(
+            "eva://event",
+            json!({
+                "type": "runtime.error",
+                "code": "runtime_unavailable",
+                "message": "The local runtime could not be restarted. Restart Eva Desktop."
+            }),
+        );
     })
 }
 
@@ -425,10 +427,7 @@ async fn rpc(shared: &Arc<Shared>, method: &str, params: Value) -> Result<Value,
 }
 
 #[tauri::command]
-async fn runtime_rpc(
-    state: State<'_, RuntimeState>,
-    request: RpcRequest,
-) -> Result<Value, String> {
+async fn runtime_rpc(state: State<'_, RuntimeState>, request: RpcRequest) -> Result<Value, String> {
     rpc(&state.shared, &request.method, request.params).await
 }
 
@@ -439,6 +438,124 @@ async fn runtime_status(state: State<'_, RuntimeState>) -> Result<Value, String>
         "restarts": state.shared.restarts.load(Ordering::SeqCst),
         "detail": state.shared.detail(),
     }))
+}
+
+fn trigger_voice(app: &AppHandle) {
+    let handle = app.clone();
+    let shared = app.state::<RuntimeState>().shared.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = rpc(&shared, "voice.toggle", json!({})).await {
+            let _ = handle.emit(
+                "eva://event",
+                json!({"type":"voice.state","state":"error","message":error}),
+            );
+        }
+    });
+}
+
+async fn gsettings(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("gsettings")
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[tauri::command]
+async fn configure_voice_shortcut(
+    app: AppHandle,
+    shortcut: String,
+    enabled: bool,
+) -> Result<Value, String> {
+    let normalized = shortcut.replace("Ctrl+", "Control+");
+    let parsed: Shortcut = normalized
+        .parse()
+        .map_err(|e| format!("Invalid shortcut: {e}"))?;
+    if std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_uppercase()
+        .contains("GNOME")
+    {
+        // GNOME's compositor owns this binding, so it also works under Wayland.
+        const PATH: &str =
+            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/eva-voice/";
+        const SCHEMA: &str = "org.gnome.settings-daemon.plugins.media-keys";
+        let raw = gsettings(&["get", SCHEMA, "custom-keybindings"]).await?;
+        let mut paths: Vec<String> = raw
+            .split('\'')
+            .filter(|s| s.starts_with('/') && s.ends_with('/'))
+            .map(String::from)
+            .collect();
+        let parts: Vec<&str> = shortcut.split('+').collect();
+        let mut binding = String::new();
+        for part in &parts[..parts.len().saturating_sub(1)] {
+            binding.push_str(match part.to_lowercase().as_str() {
+                "ctrl" | "control" => "<Control>",
+                "alt" => "<Alt>",
+                "shift" => "<Shift>",
+                "super" | "meta" => "<Super>",
+                _ => return Err("Use Ctrl, Alt, Shift or Super modifiers.".into()),
+            });
+        }
+        let key = parts.last().copied().unwrap_or("Space");
+        binding.push_str(if key.eq_ignore_ascii_case("space") {
+            "space"
+        } else {
+            key
+        });
+        if enabled {
+            for existing in paths.iter().filter(|p| p.as_str() != PATH) {
+                let schema = format!(
+                    "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{existing}"
+                );
+                let current = gsettings(&["get", &schema, "binding"]).await?;
+                if current.trim_matches('\'').trim_matches('"') == binding {
+                    return Err("That shortcut belongs to another custom binding. Choose a different shortcut.".into());
+                }
+            }
+            let executable = std::env::var("APPIMAGE")
+                .map(PathBuf::from)
+                .unwrap_or(std::env::current_exe().map_err(|e| e.to_string())?);
+            let command = format!(
+                "{} --voice-toggle",
+                serde_json::to_string(&executable.to_string_lossy()).map_err(|e| e.to_string())?
+            );
+            let schema =
+                format!("org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{PATH}");
+            for (name, value) in [
+                ("name", "Eva voice".to_string()),
+                ("command", command),
+                ("binding", binding),
+            ] {
+                let quoted = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+                gsettings(&["set", &schema, name, &quoted]).await?;
+            }
+            if !paths.iter().any(|p| p == PATH) {
+                paths.push(PATH.into());
+            }
+        } else {
+            paths.retain(|p| p != PATH);
+        }
+        let list = serde_json::to_string(&paths).map_err(|e| e.to_string())?;
+        gsettings(&["set", SCHEMA, "custom-keybindings", &list]).await?;
+        return Ok(json!({"registered":enabled,"backend":"GNOME","shortcut":shortcut}));
+    }
+    if std::env::var("XDG_SESSION_TYPE").unwrap_or_default() == "wayland" {
+        return Err("On this Wayland desktop, bind your shortcut to: eva-desktop --voice-toggle in system keyboard settings.".into());
+    }
+    app.global_shortcut()
+        .unregister_all()
+        .map_err(|e| e.to_string())?;
+    if enabled {
+        app.global_shortcut()
+            .register(parsed)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(json!({"registered":enabled,"backend":"Global shortcut","shortcut":shortcut}))
 }
 
 fn main() {
@@ -453,6 +570,10 @@ fn main() {
             };
             let shared = state.shared.clone();
             for arg in argv {
+                if arg == "--voice-toggle" {
+                    trigger_voice(app);
+                    continue;
+                }
                 if let Ok(url) = tauri::Url::parse(&arg) {
                     if url.scheme() == "eva" {
                         tauri::async_runtime::spawn(deliver_deep_link(
@@ -464,6 +585,15 @@ fn main() {
                 }
             }
         }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        trigger_voice(app);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -495,6 +625,25 @@ fn main() {
                             "message": error
                         }),
                     );
+                } else {
+                    if let Ok(status) = rpc(&startup_shared, "voice.status", json!({})).await {
+                        let shortcut = status["config"]["shortcut"]
+                            .as_str()
+                            .unwrap_or("Ctrl+Space")
+                            .to_string();
+                        let enabled = status["config"]["enabled"].as_bool().unwrap_or(false);
+                        if let Err(error) =
+                            configure_voice_shortcut(handle.clone(), shortcut, enabled).await
+                        {
+                            let _ = handle.emit(
+                                "eva://event",
+                                json!({"type":"voice.state","state":"error","message":error}),
+                            );
+                        }
+                    }
+                    if std::env::args().any(|arg| arg == "--voice-toggle") {
+                        trigger_voice(&handle);
+                    }
                 }
             });
 
@@ -519,19 +668,19 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 if let Ok(Some(urls)) = current_handle.deep_link().get_current() {
                     for url in urls {
-                        deliver_deep_link(
-                            current_handle.clone(),
-                            current_shared.clone(),
-                            url,
-                        )
-                        .await;
+                        deliver_deep_link(current_handle.clone(), current_shared.clone(), url)
+                            .await;
                     }
                 }
             });
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![runtime_rpc, runtime_status])
+        .invoke_handler(tauri::generate_handler![
+            runtime_rpc,
+            runtime_status,
+            configure_voice_shortcut
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Eva Desktop");
 }

@@ -57,3 +57,7 @@ export async function openExternal(url: string): Promise<void> {
   const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(url);
 }
+
+export async function configureVoiceShortcut(shortcut: string, enabled: boolean): Promise<{ registered: boolean; backend: string; shortcut: string }> {
+  return invoke('configure_voice_shortcut', { shortcut, enabled });
+}

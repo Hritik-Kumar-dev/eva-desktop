@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { AutonomyPreset } from '@eva/shared';
 import { useApp } from '../../store.js';
 import { Field, PageHeader, Pill } from '../../components.js';
+import { VoiceSettings } from './VoiceSettings.js';
 import { McpSettings } from './McpSettings.js';
 import { ProviderForm } from './ProviderForm.js';
 import { selectableChatModels } from '../../models.js';
@@ -189,6 +190,7 @@ export function SettingsView(): JSX.Element {
         </div>
       </div>
 
+      <VoiceSettings />
       <McpSettings />
       <div className="card">
         <div className="card-title">Autonomy and privacy</div>

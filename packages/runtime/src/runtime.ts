@@ -48,6 +48,7 @@ import { prepareHistory } from './context.js';
 import { TerminalManager } from './terminal.js';
 import { BrowserManager } from './browser.js';
 import { McpManager } from './mcp.js';
+import { VoiceManager, voiceConfigSchema, type VoiceTarget } from './voice.js';
 
 function computeUnifiedDiff(filePath: string, before: string | null, after: string | null): string {
   const tmp = os.tmpdir();
@@ -349,6 +350,7 @@ export class EvaRuntime {
   private readonly terminals: TerminalManager;
   private readonly browser: BrowserManager;
   private readonly mcp: McpManager;
+  private readonly voice: VoiceManager;
 
   private constructor(options: RuntimeOptions) {
     this.dataDir = options.dataDir;
@@ -363,6 +365,17 @@ export class EvaRuntime {
     this.mcp = new McpManager(this.db, this.secrets);
     this.emitEvent = options.emit ?? (() => {});
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.voice = new VoiceManager(options.dataDir, () => voiceConfigSchema.parse(this.db.getPreference('voice.config', {})),
+      async (id) => {
+        const mainId = this.db.getModelRoles().main?.providerId;
+        const providers = this.db.listProviders().filter((provider) => provider.enabled && ['openai', 'openai-compatible'].includes(provider.kind));
+        const provider = id ? providers.find((provider) => provider.id === id)
+          : providers.find((provider) => provider.id === mainId) ?? providers[0];
+        if (!provider) throw new Error('Choose an OpenAI or speech-compatible provider in Voice settings, or use local voice.');
+        if (provider.cloud && !this.db.getPreference('providers.allowCloud', true)) throw new Error('Cloud providers are disabled. Use local voice or enable cloud access.');
+        const apiKey = await this.secret(`${PROVIDER_SECRET_PREFIX}${provider.id}`);
+        return { baseUrl: provider.baseUrl, ...(apiKey ? { apiKey } : {}) };
+      }, (event) => this.emit(event), (target, text) => this.handleVoiceTranscript(target, text), this.fetchImpl);
     this.apiBaseUrl =
       this.db.getPreference<string>('api.baseUrl', options.apiBaseUrl ?? options.defaultApiBaseUrl ?? 'http://127.0.0.1:8787');
     this.desktopRedirect =
@@ -416,6 +429,10 @@ export class EvaRuntime {
   private emit(event: EvaEvent): void {
     try {
       this.emitEvent(event);
+      if (event.type === 'assistant.message') this.voice?.speak(event.content);
+      if (event.type === 'approval.required') this.voice?.speak(`I need your permission. ${event.approval.title}. ${event.approval.reason}. Say approve or deny, or use the permission buttons.`);
+      if (event.type === 'task.failed') this.voice?.speak(`I could not finish the task. ${event.message}`);
+      if (event.type === 'task.cancelled') this.voice?.speak('Task stopped.');
     } catch (error) {
       log('warn', 'event emission failed', error);
     }
@@ -714,6 +731,24 @@ export class EvaRuntime {
         return { approvalId: view.id, granted: params.granted };
       }
 
+      case 'voice.status': return this.voice.getStatus();
+      case 'voice.configure': {
+        const config = voiceConfigSchema.parse(params.config);
+        this.db.setPreference('voice.config', config);
+        if (!config.enabled) await this.voice.cancel();
+        return this.voice.getStatus();
+      }
+      case 'voice.toggle': {
+        const active = this.db.getPreference<string | null>('workspace.active', null);
+        const workspace = active ? this.manager.require(active) : await this.handle('workspace.quickChat', {}) as Workspace;
+        const conversationId = this.db.getPreference<string | undefined>(`conversation.active.${workspace.id}`, undefined);
+        await this.voice.toggle({ workspaceId: workspace.id, ...(conversationId ? { conversationId } : {}) });
+        return this.voice.getStatus();
+      }
+      case 'voice.cancel': await this.voice.cancel(); return { ok: true };
+      case 'voice.stopSpeaking': await this.voice.stopSpeaking(); return { ok: true };
+      case 'voice.setupLocal': this.voice.setupLocal(); return { started: true };
+      case 'voice.test': this.voice.speak('Hello, I am Eva. Voice is ready. You can talk to me using the keyboard shortcut.'); return { queued: true };
       case 'mcp.list': return { servers: this.mcp.list() };
       case 'mcp.save': return this.mcp.save(params.config);
       case 'mcp.remove': await this.mcp.remove(params.id); return { ok: true };
@@ -724,9 +759,16 @@ export class EvaRuntime {
       case 'terminal.close': this.terminals.close(params.sessionId); return { ok: true };
       case 'browser.snapshot': this.manager.require(params.workspaceId); return this.browser.snapshot(params.workspaceId, params.screenshot ?? true);
       case 'browser.action': this.manager.require(params.workspaceId); return this.browser.action(params.workspaceId, params.action, params.args);
+      case 'conversation.activate': {
+        this.manager.require(params.workspaceId);
+        if (params.conversationId && this.db.getConversation(params.conversationId)?.workspaceId !== params.workspaceId) throw new EvaError('validation', 'Conversation belongs to another project');
+        this.db.setPreference(`conversation.active.${params.workspaceId}`, params.conversationId);
+        return { ok: true };
+      }
       case 'conversation.resume': {
         this.manager.require(params.workspaceId);
-        const saved = this.db.getPreference<string | null>(`conversation.active.${params.workspaceId}`, null);
+        const saved = this.db.getPreference<string | null | undefined>(`conversation.active.${params.workspaceId}`, undefined);
+        if (saved === null) return { conversation: null };
         const conversation = saved ? this.db.getConversation(saved) : undefined;
         return { conversation: conversation?.workspaceId === params.workspaceId ? conversation
           : this.db.listConversations(params.workspaceId, 1)[0] ?? null };
@@ -1275,6 +1317,24 @@ export class EvaRuntime {
     return { taskId: task.id, conversationId: conversation.id };
   }
 
+  private async handleVoiceTranscript(target: VoiceTarget, text: string): Promise<void> {
+    const approvals = this.approvals.list().filter((approval) => approval.workspaceId === target.workspaceId);
+    const answer = text.toLowerCase().replace(/[^a-z ]/g, '').trim();
+    if (approvals.length === 1 && /^(yes|approve|approved|allow|go ahead|yes please|no|deny|reject|dont allow)$/.test(answer)) {
+      const granted = !/^(no|deny|reject|dont allow)$/.test(answer);
+      await this.handle('approval.respond', { approvalId: approvals[0]!.id, granted });
+      this.voice.speak(granted ? 'Approved. Continuing.' : 'Permission denied.');
+      return;
+    }
+    if ([...this.running.values()].some((task) => task.workspaceId === target.workspaceId)) {
+      this.emit({ type: 'voice.transcript', ...target, text, sent: false });
+      this.voice.speak('I am still working. Your transcription has been saved as a draft.');
+      return;
+    }
+    const result = await this.startChat({ ...target, content: text });
+    this.emit({ type: 'voice.transcript', ...target, conversationId: result.conversationId, text, sent: true });
+  }
+
   private toLlmMessage(role: string, content: string): LlmMessage | undefined {
     if (role === 'user') return { role: 'user', content };
     if (role === 'assistant' && content.trim()) return { role: 'assistant', content };
@@ -1727,7 +1787,7 @@ export class EvaRuntime {
     for (const task of tasks) task.controller.abort();
     this.approvals.cancelAll();
     await Promise.allSettled([...tasks.map((task) => task.completion), this.authRestore]);
-    await Promise.allSettled([this.terminals.shutdown(), this.browser.shutdown(), this.mcp.shutdown()]);
+    await Promise.allSettled([this.terminals.shutdown(), this.browser.shutdown(), this.mcp.shutdown(), this.voice.shutdown()]);
     this.db.close();
   }
 }

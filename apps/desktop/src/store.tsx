@@ -209,6 +209,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
 
     void onEvaEvent((event) => {
       dispatch({ type: 'event', event });
+      if (event.type === 'voice.transcript') {
+        if (!event.sent) {
+          const key = `eva.chat.draft.${event.workspaceId}.${event.conversationId ?? 'new'}`;
+          try { window.localStorage.setItem(key, event.text); } catch {}
+          window.dispatchEvent(new CustomEvent('eva-voice-draft', { detail: { key, text: event.text } }));
+        }
+        void rpc('conversation.list', {}).then((list) => dispatch({ type: 'patch', patch: { conversations: list.conversations } }));
+      }
       // A respawned sidecar loses its in-memory session and task state: resync.
       if (event.type === 'runtime.error' && event.code === 'runtime_restarted') {
         void bootstrap();
@@ -251,7 +259,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     () => ({
       state,
       setNav: (nav) => dispatch({ type: 'patch', patch: { nav } }),
-      clearMessages: () => { selectionVersion.current++; dispatch({ type: 'reset-conversation' }); },
+      clearMessages: () => {
+        selectionVersion.current++; dispatch({ type: 'reset-conversation' });
+        const workspaceId = stateRef.current.activeWorkspaceId;
+        if (workspaceId) void rpc('conversation.activate', { workspaceId, conversationId: null }).catch(setError);
+      },
       startQuickChat: async () => {
         try {
           const workspace = await rpc('workspace.quickChat');

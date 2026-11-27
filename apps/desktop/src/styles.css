@@ -1249,3 +1249,10 @@ body.wb-resizing .wb-sidebar { transition: none; }
 }
 
 .mcp-server { padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 12px; overflow-wrap: anywhere; }
+
+.voice-controls { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.voice-controls button { display: flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
+.voice-controls.listening { animation: voice-pulse 1.4s ease-in-out infinite; }
+.voice-error { color: var(--red); font-size: 10px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin-top: 14px; }
+@keyframes voice-pulse { 50% { opacity: .65; } }

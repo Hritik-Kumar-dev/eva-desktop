@@ -18,7 +18,7 @@ Coding execution is local. The account service never receives source code, conve
 
 ## Quick start (development)
 
-Requirements: Bun ≥ 1.2, Rust ≥ 1.77, `webkit2gtk-4.1`, `libappindicator3`, `librsvg2`, and Git.
+Requirements: Bun ≥ 1.4.2, Rust ≥ 1.90, `webkit2gtk-4.1`, `libappindicator3`, `librsvg2`, and Git.
 
 ```bash
 bun install
@@ -40,6 +40,16 @@ The interface keeps chat, worktree threads, task history, and change review toge
 The desktop development server uses `127.0.0.1:1420`. Opening that URL alone shows a shell-required message; run `bun run desktop:tauri:dev` for the working agent. Debug builds use the runtime source; packaged builds use the compiled sidecar.
 
 Provider keys and the GitHub refresh token are stored with the Linux keyring via `secret-tool` (Ubuntu package `libsecret-tools`; the `.deb` declares it). If no keyring is available Eva still completes sign-in but warns that the session cannot be restored; install `libsecret-tools` and run a keyring daemon (gnome-keyring/KWallet) for persistence.
+
+## Voice and workspace tools
+
+- **Voice:** Settings → Voice supports your existing OpenAI/speech-compatible API, local Whisper + Piper, or automatic API-to-local fallback. Enable voice and save. Ctrl+Space toggles listening and sends the transcription; it works while minimized on GNOME (Wayland or X11) and through native shortcuts on X11. Other Wayland desktops can bind `eva-desktop --voice-toggle` in system keyboard settings. Replies, failures, and permission requests are spoken; say “approve” or “deny” when one permission is pending. Starting a recording interrupts speech. Cancel discards the recording. Clips are deleted after processing.
+- **Local voice:** “Set up local voice” installs isolated Python packages and downloads multilingual Whisper base plus the English Piper Lessac voice. Python with venv support (or `uv`), FFmpeg, internet for initial downloads, and disk space are required. Local processing is offline after setup. API processing sends audio/text to your chosen provider and can incur its normal charges. `bun run scripts/smoke-voice.ts` verifies installed local speech and a configured OpenAI API with a synthetic sample.
+- **Browser:** the built-in Chromium viewport supports tabs, navigation, clicking, typing, paste, and scrolling. EVA's browser tools operate the same project tab. Install Chrome/Chromium, or set `EVA_BROWSER_PATH`. EVA uses its own persistent browser profile; it does not reuse your normal browser's cookies. Some websites restrict automated/headless browsers.
+- **Terminal:** a real PTY shell per project, with input, ANSI output, resize, and session reuse while switching views. Shells end when EVA exits; terminal commands run as your OS account.
+- **Live changes:** the chat side panel shows inline diffs and polls the working tree, including edits made through commands and the embedded terminal. Existing uncommitted changes are labeled as working-tree changes.
+- **MCP:** Settings → MCP integrations accepts a standard `mcpServers` JSON object or a single server config. Local stdio, Streamable HTTP, and legacy SSE are supported. Env variables and auth headers are stored in the keyring. Enable/disable, reconnect, remove, and inspect available tools there. HTTP authentication uses configured headers; an interactive OAuth login flow is not implemented.
+- **Project continuity:** recent chats are grouped by project. Selected conversations, messages, tool calls/results, and drafts survive switching projects. Provider-neutral checkpoints are stored in SQLite after tool steps; switching models retains them. Long histories use bounded context plus `recall_conversation` to search the full archive. Interrupted actions are marked uncertain and must be inspected before retrying.
 
 ## Repository layout
 
@@ -65,19 +75,17 @@ docs/               Audit, architecture, migration, security, setup and status
 - GitHub: [App setup](docs/GITHUB_APP_SETUP.md) and [OAuth setup](docs/OAUTH_SETUP.md).
 - Packaging: [docs/PACKAGING.md](docs/PACKAGING.md).
 
-## Security model
+## Access model
 
-- All filesystem and command tools resolve paths against the approved workspace with `realpath`, deny sensitive paths, and never use a shell.
-- Approvals are bound to a SHA-256 fingerprint of tool, arguments, workspace and category; they are single-use and expire.
-- Force-push, deleting remote branches, remote changes and workspace escapes always require approval.
-- API keys live in the Linux keyring; they are never written to SQLite, logs or the renderer.
-- The renderer can only invoke `runtime_rpc` and `runtime_status`; the runtime has no listening socket.
+Balanced is the default for new installations. Strict, read-only, and trusted presets remain available. **Full access** explicitly allows every agent tool without approval and permits filesystem paths and command working directories outside the project. It uses your OS account; it does not grant root privileges. The interactive terminal is a user-controlled shell.
 
-See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for boundaries and known gaps.
+Scoped file tools resolve real paths and reject escapes and sensitive paths. These application checks are not an operating-system sandbox for commands. Approval decisions are bound to a single tool call. Provider credentials and MCP environment/header secrets stay in the keyring; browser cookies stay in EVA's private Chromium profile. Model requests go directly to the configured provider.
+
+The runtime control channel is stdin/stdout JSON-RPC. Browser automation additionally opens Chromium's debugging endpoint on loopback. See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for the implemented boundaries.
 
 ## Status
 
-Feature-by-feature status, test results and known limitations live in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). Voice and desktop perception are designed but not implemented yet.
+Feature-by-feature status, test results and known limitations live in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). Native screen/desktop perception is not implemented; website operation uses the built-in browser.
 
 ## License
 

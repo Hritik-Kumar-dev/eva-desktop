@@ -3,9 +3,11 @@
 ## Prerequisites
 
 - Linux (tested target: Ubuntu with GNOME, Wayland)
-- Rust toolchain ≥ 1.77
-- Bun ≥ 1.2
+- Rust toolchain ≥ 1.90
+- Bun ≥ 1.4.2
 - `webkit2gtk-4.1`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`
+- Voice: FFmpeg, Python 3 with venv support (or uv); local models install from Settings.
+- Browser: Google Chrome or Chromium, optionally selected with `EVA_BROWSER_PATH`.
 - Runtime: `libsecret-tools` (provides `secret-tool`; declared as a `.deb` dependency) and a running keyring daemon
 - Tauri CLI (installed as a workspace dev dependency; use `bunx tauri`)
 
@@ -38,6 +40,7 @@ The runtime is bundled as a Tauri resource at `binaries/eva-runtime`; the shell 
 
 - The `eva://` scheme is registered by the packaged desktop entry. The `.deb` entry uses `Exec=eva-desktop %u` (via `src-tauri/eva.desktop`), so the callback URL is passed to the app.
 - The AppImage needs a desktop entry for deep links; run the AppImage once, or install the generated `.desktop` file, before testing OAuth returns.
+- Voice hotkeys: GNOME registers an EVA-owned custom binding without replacing other bindings. Other X11 desktops use the global-shortcut plugin; other Wayland desktops need a system binding to `eva-desktop --voice-toggle`. Disable voice in Settings to remove EVA’s binding.
 - No background service is installed. The runtime is a child process of the app and stops when the app exits.
 
 ## Install / uninstall
