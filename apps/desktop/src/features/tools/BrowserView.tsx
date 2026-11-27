@@ -7,6 +7,7 @@ export function BrowserView({ workspaceId }: { workspaceId: string }): JSX.Eleme
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
   const editing = useRef(false);
+  const addressDirty = useRef(false);
   const queue = useRef(Promise.resolve());
   useEffect(() => {
     let cancelled = false; let timer: ReturnType<typeof setTimeout>;
@@ -15,13 +16,14 @@ export function BrowserView({ workspaceId }: { workspaceId: string }): JSX.Eleme
         const next = await rpc('browser.snapshot', { workspaceId });
         if (cancelled) return;
         setSnapshot(next);
-        if (!editing.current) setAddress(next.url === 'about:blank' ? '' : next.url);
+        if (!editing.current && !addressDirty.current) setAddress(next.url === 'about:blank' ? '' : next.url);
       } catch (e) { if (!cancelled) setError(String(e)); }
       if (!cancelled) timer = setTimeout(() => void update(), 650);
     };
     void update(); return () => { cancelled = true; clearTimeout(timer); };
   }, [workspaceId]);
   const act = (action: string, args: Record<string, unknown> = {}) => {
+    if (['navigate', 'back', 'forward', 'select-tab', 'new-tab', 'close-tab'].includes(action)) addressDirty.current = false;
     queue.current = queue.current.then(async () => { await rpc('browser.action', { workspaceId, action, args }); setError(''); })
       .catch((e) => setError(String(e)));
   };
@@ -37,7 +39,7 @@ export function BrowserView({ workspaceId }: { workspaceId: string }): JSX.Eleme
       <button type="button" onClick={() => act('back')} aria-label="Back">←</button>
       <button type="button" onClick={() => act('forward')} aria-label="Forward">→</button>
       <button type="button" onClick={() => act('reload')} aria-label="Reload">↻</button>
-      <input aria-label="Website address" placeholder="Enter a website URL" value={address} onChange={(e) => setAddress(e.target.value)} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} />
+      <input aria-label="Website address" placeholder="Enter a website URL" value={address} onChange={(e) => { addressDirty.current = true; setAddress(e.target.value); }} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} />
       <button type="submit" disabled={!address.trim()}>Go</button>
     </form>
     {error ? <div className="tools-error" role="alert">{error}</div> : null}
