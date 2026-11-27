@@ -214,13 +214,14 @@ export function ChatView(): JSX.Element {
               <Icon name="shield" size={13} />
               <select
                 value={state.settings?.autonomy ?? 'balanced'}
-                onChange={(event) => void updateSettings({ autonomy: event.target.value as 'readonly' | 'strict' | 'balanced' | 'trusted' }).catch((reason) => setError(String(reason)))}
+                onChange={(event) => void updateSettings({ autonomy: event.target.value as 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access' }).catch((reason) => setError(String(reason)))}
                 disabled={running}
                 aria-label="Permission preset"
               >
                 <option value="balanced">Balanced</option>
                 <option value="strict">Strict</option>
                 <option value="trusted">Trusted</option>
+                <option value="full-access">Full access</option>
                 <option value="readonly">Read-only</option>
               </select>
             </label>

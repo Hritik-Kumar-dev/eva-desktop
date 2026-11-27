@@ -234,3 +234,9 @@ describe('approvals', () => {
     expect(store.respond('missing', true)).toBeUndefined();
   });
 });
+
+ test('full-access explicitly allows every tool category, including destructive actions', () => {
+  for (const category of ['read', 'workspace_write', 'high_impact', 'external'] as const) {
+    expect(decide(category, 'full-access', { destructive: true })).toBe('allow');
+  }
+});

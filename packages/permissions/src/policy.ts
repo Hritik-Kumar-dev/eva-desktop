@@ -1,5 +1,5 @@
 // Central autonomy policy. Categories are decided per tool call, never by the
-// model, and high-impact categories can never be silently allowed.
+// model. Full access is an explicit user-selected opt-out from approval gates.
 
 import type { ApprovalCategory, AutonomyPreset } from '@eva/shared';
 
@@ -51,13 +51,14 @@ export function decide(
   preset: AutonomyPreset,
   options: PolicyOptions = {}
 ): PolicyDecision {
+  if (preset === 'full-access') return 'allow';
   if (preset === 'readonly') {
     return category === 'read' ? 'allow' : 'deny';
   }
 
   if (category === 'read') return 'allow';
 
-  // Irreversible or privilege-escalating actions always ask, in every preset.
+  // Other presets retain approval for irreversible or privileged actions.
   if (options.destructive) return 'ask';
 
   switch (preset) {

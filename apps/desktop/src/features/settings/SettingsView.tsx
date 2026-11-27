@@ -191,7 +191,7 @@ export function SettingsView(): JSX.Element {
       <div className="card">
         <div className="card-title">Autonomy and privacy</div>
         <div className="col">
-          <Field label="Autonomy preset" hint="Reads are always automatic. High-impact actions always require approval.">
+          <Field label="Autonomy preset" hint="Full access allows tools, filesystem access, commands and connected services without approval, using your operating-system account permissions.">
             <select
               value={state.settings?.autonomy ?? 'balanced'}
               onChange={(event) =>
@@ -202,6 +202,7 @@ export function SettingsView(): JSX.Element {
               <option value="strict">Strict — approve every change</option>
               <option value="balanced">Balanced — approve high-impact actions</option>
               <option value="trusted">Trusted — fewer prompts (force-push still asks)</option>
+              <option value="full-access">Full access — all tools, no approval prompts</option>
             </select>
           </Field>
 

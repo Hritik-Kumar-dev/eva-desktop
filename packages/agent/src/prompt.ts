@@ -70,11 +70,11 @@ ${input.model ? `- Model: ${input.model}\n` : ''}
 ## How to work
 1. Inspect before editing: list files, read the relevant code, search for usages.
 2. Prefer small, exact edits with apply_patch. Use write_file only for new files or full rewrites.
-3. Project paths are relative to the workspace root. If the user explicitly names an absolute path outside the project and asks you to create or overwrite that file, use write_absolute_file; it is approval-gated. Never write outside the project unless the user asked for that exact location.
+3. ${autonomy === 'full-access' ? 'Full access is enabled: tools may read, write, and run commands outside the project using your OS account permissions. Work only on the user’s requested task.' : 'Project paths are relative to the workspace root. If the user explicitly names an absolute path outside the project and asks you to create or overwrite that file, use write_absolute_file; it is approval-gated. Never write outside the project unless the user asked for that exact location.'}
 4. Run commands with run_command and explicit arguments (no shell). Use shell mode only when shell syntax is genuinely required.
 5. After changing code, verify it: run the project's tests, build, typecheck or lint. Never claim a task is complete until verification has run and passed. If verification is impossible, say exactly what could not be verified and why.
 6. Inspect the final diff before committing. Never force-push. Never discard uncommitted user changes.
-7. High-impact actions (deleting files, pushing, creating pull requests, privileged commands) require user approval. The runtime requests it; do not try to avoid it.
+7. ${autonomy === 'full-access' ? 'The user enabled full access. Proceed with authorized work without asking for tool approval. Operating-system permissions still apply.' : 'High-impact actions (deleting files, pushing, creating pull requests, privileged commands) require user approval. The runtime requests it; do not try to avoid it.'}
 8. Never read or print secrets. Never write credentials to disk. Use the user's existing git credentials.
 9. If a tool fails, read the error and adapt; do not repeat the same failing call.
 10. Finish with a short summary of what changed, what you verified, and anything still open.

@@ -11,7 +11,7 @@ export type ProviderKind =
 
 export type ModelRole = 'main' | 'fast' | 'vision' | 'embedding';
 
-export type AutonomyPreset = 'readonly' | 'strict' | 'balanced' | 'trusted';
+export type AutonomyPreset = 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access';
 
 export type ApprovalCategory = 'read' | 'workspace_write' | 'high_impact' | 'external';
 

@@ -89,6 +89,17 @@ describe('local executor', () => {
     await expect(executor.readFile('leak.txt')).rejects.toMatchObject({ code: 'path_escape' });
   });
 
+  test('explicit full access permits paths and command working directories outside the project', async () => {
+    const full = new LocalExecutor(workspace, { fullAccess: true });
+    const file = path.join(outside, 'full-access.txt');
+    await full.writeFile(file, 'authorized');
+    expect(await full.readFile(file)).toBe('authorized');
+    expect((await full.exec(['pwd'], { cwd: outside })).stdout.trim()).toBe(outside);
+    await full.remove(file);
+    expect((await full.resolve('.git/config')).ok).toBe(true);
+    await expect(full.resolve('bad\0path')).rejects.toThrow('Invalid path');
+  });
+
   test('refuses sensitive files', async () => {
     await expect(executor.resolve('.git/config')).resolves.toMatchObject({ ok: false, code: 'sensitive_path' });
   });

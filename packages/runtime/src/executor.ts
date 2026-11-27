@@ -30,11 +30,16 @@ const BASE_ENV_ALLOWLIST = [
   'XDG_DATA_HOME',
   'XDG_CONFIG_HOME',
   'SSH_AUTH_SOCK',
+  'DISPLAY',
+  'WAYLAND_DISPLAY',
+  'DBUS_SESSION_BUS_ADDRESS',
+  'PULSE_SERVER',
 ];
 
 const DEFAULT_MAX_OUTPUT = 1024 * 1024;
 
 export interface LocalExecutorOptions {
+  fullAccess?: boolean;
   maxOutputBytes?: number;
   baseEnv?: Record<string, string>;
   /** Extra environment keys to pass through (never secrets by default). */
@@ -56,15 +61,22 @@ function filteredEnv(extra?: Record<string, string>, allow: string[] = []): Node
 export class LocalExecutor implements WorkspaceExecutor {
   readonly workspace: Workspace;
   private readonly maxOutputBytes: number;
+  private readonly fullAccess: boolean;
   private readonly allowEnv: string[];
 
   constructor(workspace: Workspace, options: LocalExecutorOptions = {}) {
     this.workspace = workspace;
+    this.fullAccess = options.fullAccess ?? false;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
     this.allowEnv = options.allowEnv ?? [];
   }
 
-  resolve(requested: string) {
+  async resolve(requested: string) {
+    if (this.fullAccess) {
+      if (!requested || requested.includes('\0')) throw new EvaError('validation', 'Invalid path');
+      const absolutePath = path.resolve(this.workspace.root, requested);
+      return { ok: true as const, absolutePath, relativePath: path.relative(this.workspace.root, absolutePath) || '.' };
+    }
     return resolveInsideWorkspace(this.workspace.root, requested);
   }
 
@@ -215,7 +227,7 @@ export class LocalExecutor implements WorkspaceExecutor {
   }
 
   async readAbsoluteFile(requested: string, maxBytes = 1024 * 1024): Promise<string> {
-    const resolved = await resolveAbsolutePath(requested);
+    const resolved = this.fullAccess ? await this.resolve(requested) : await resolveAbsolutePath(requested);
     if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
     const info = await stat(resolved.absolutePath);
     if (!info.isFile()) throw new EvaError('validation', `Not a file: ${requested}`);
@@ -231,7 +243,7 @@ export class LocalExecutor implements WorkspaceExecutor {
   }
 
   async writeAbsoluteFile(requested: string, content: string): Promise<{ absolutePath: string; bytes: number }> {
-    const resolved = await resolveAbsolutePath(requested);
+    const resolved = this.fullAccess ? await this.resolve(requested) : await resolveAbsolutePath(requested);
     if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
     await mkdir(path.dirname(resolved.absolutePath), { recursive: true });
     await writeFile(resolved.absolutePath, content, 'utf8');
@@ -239,7 +251,7 @@ export class LocalExecutor implements WorkspaceExecutor {
   }
 
   async restoreAbsoluteFile(requested: string, content: string | null): Promise<{ absolutePath: string }> {
-    const resolved = await resolveAbsolutePath(requested);
+    const resolved = this.fullAccess ? await this.resolve(requested) : await resolveAbsolutePath(requested);
     if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
     if (content === null) {
       await rm(resolved.absolutePath, { recursive: false, force: false });

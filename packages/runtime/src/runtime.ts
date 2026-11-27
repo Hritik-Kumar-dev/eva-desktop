@@ -1103,7 +1103,7 @@ export class EvaRuntime {
         const patch = params.patch as Record<string, unknown>;
         if (patch.autonomy !== undefined) {
           const value = String(patch.autonomy);
-          if (!['readonly', 'strict', 'balanced', 'trusted'].includes(value)) {
+          if (!['readonly', 'strict', 'balanced', 'trusted', 'full-access'].includes(value)) {
             throw new EvaError('validation', 'Unknown autonomy preset');
           }
           this.db.setPreference('autonomy', value);
@@ -1276,7 +1276,7 @@ export class EvaRuntime {
     const { task, workspace, conversationId, controller } = input;
 
     try {
-      const executor = new LocalExecutor(workspace);
+      const executor = new LocalExecutor(workspace, { fullAccess: input.autonomy === 'full-access' });
       const fileBaselines = new Map<string, Array<{ path: string; before: string | null }>>();
       const captureBaselines = async (name: string, args: unknown) => {
         const paths: string[] = [];

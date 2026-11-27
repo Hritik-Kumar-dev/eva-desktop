@@ -30,7 +30,7 @@ const providerKindSchema = z.enum([
   'ollama',
   'openai-compatible',
 ]);
-const autonomySchema = z.enum(['readonly', 'strict', 'balanced', 'trusted']);
+const autonomySchema = z.enum(['readonly', 'strict', 'balanced', 'trusted', 'full-access']);
 
 export const gitInfoSchema = z.object({
   isRepository: z.boolean(),

@@ -44,7 +44,7 @@ export interface WorkspaceRun {
 }
 
 export interface Settings {
-  autonomy: 'readonly' | 'strict' | 'balanced' | 'trusted';
+  autonomy: 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access';
   allowCloud: boolean;
   apiBaseUrl: string;
   activeWorkspaceId: string | null;
