@@ -4,6 +4,8 @@ import { isQuickChatWorkspace } from './workspaces.js';
 
 export type Nav =
   | 'chat'
+  | 'browser'
+  | 'terminal'
   | 'threads'
   | 'projects'
   | 'github'

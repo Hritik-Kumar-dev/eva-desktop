@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, type Nav } from './store.js';
 import { BrandMark, Icon, type IconName } from './components/Icon.js';
 import { StatusDot } from './components.js';
+import { WorkspaceTools } from './features/tools/WorkspaceTools.js';
 import { ChatView } from './features/chat/ChatView.js';
 import { ThreadsView } from './features/threads/ThreadsView.js';
 import { ProjectsView } from './features/projects/ProjectsView.js';
@@ -32,6 +33,8 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
   {
     label: 'Code',
     items: [
+      { id: 'browser', label: 'Browser', icon: 'search' },
+      { id: 'terminal', label: 'Terminal', icon: 'terminal' },
       { id: 'files', label: 'Explorer', icon: 'files' },
       { id: 'source-control', label: 'Source control', icon: 'git-branch' },
       { id: 'pull-requests', label: 'Pull requests', icon: 'git-pull-request' },
@@ -48,6 +51,8 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
 
 const TITLES: Record<Nav, string> = {
   chat: 'Chat',
+  browser: 'Browser',
+  terminal: 'Terminal',
   threads: 'Threads',
   files: 'Explorer',
   'source-control': 'Source control',
@@ -147,7 +152,7 @@ function DesktopShell(): JSX.Element {
     .find((item) => item.id === state.activeWorkspaceId);
   const quickActive = workspace?.id === state.quickWorkspace?.id;
   const isCodeView = state.nav === 'files' || state.nav === 'source-control';
-  const primaryNav: Nav[] = ['chat', 'threads', 'changes', 'tasks', 'projects'];
+  const primaryNav: Nav[] = ['chat', 'threads', 'browser', 'terminal', 'tasks', 'projects'];
   const projectGroups = useMemo(() => {
     const workspaces = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])];
     const groups = new Map<string, { id: string; name: string; chats: typeof state.conversations }>();
@@ -253,6 +258,7 @@ function DesktopShell(): JSX.Element {
           </header>
           <div className={`content ${isCodeView ? 'workbench-content' : ''}`}>
             {state.nav === 'chat' ? <ChatView /> : null}
+            {state.nav === 'browser' || state.nav === 'terminal' ? workspace ? <WorkspaceTools key={`${state.nav}-${workspace.id}`} workspaceId={workspace.id} initial={state.nav} /> : <div className="tools-empty">Open a project or start an empty chat first.</div> : null}
             {state.nav === 'threads' ? <ThreadsView /> : null}
             {isCodeView ? <Workbench mode={state.nav === 'source-control' ? 'source-control' : 'explorer'} /> : null}
             {state.nav === 'pull-requests' ? <PullRequestsView /> : null}

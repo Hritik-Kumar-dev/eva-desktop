@@ -3,6 +3,7 @@ import { useApp } from '../../store.js';
 import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText } from '../../components.js';
 import { BrandMark, Icon } from '../../components/Icon.js';
 import { selectableChatModels } from '../../models.js';
+import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
 
 export function ChatView(): JSX.Element {
@@ -19,6 +20,7 @@ export function ChatView(): JSX.Element {
     startQuickChat,
   } = useApp();
   const [draft, setDraft] = useState('');
+  const [showTools, setShowTools] = useState(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const workspace =
@@ -119,7 +121,9 @@ export function ChatView(): JSX.Element {
   }
 
   return (
+    <div className={`chat-workspace ${showTools ? 'with-tools' : ''}`}>
     <div className="chat">
+      {!showTools ? <button className="show-tools" onClick={() => setShowTools(true)}>Open browser, terminal & changes</button> : null}
       <div className="chat-scroll" ref={scrollRef} onScroll={() => {
         const el = scrollRef.current;
         if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
@@ -264,6 +268,8 @@ export function ChatView(): JSX.Element {
           </div>
         </div>
       </div>
+    </div>
+    {showTools ? <WorkspaceTools key={workspace.id} workspaceId={workspace.id} onClose={() => setShowTools(false)} /> : null}
     </div>
   );
 }

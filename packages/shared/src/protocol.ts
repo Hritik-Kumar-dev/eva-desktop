@@ -169,6 +169,12 @@ const empty = z.object({}).strict();
 export const paramsSchemas = {
   'runtime.hello': empty,
   'runtime.health': empty,
+  'terminal.open': z.object({ workspaceId: z.string(), cols: z.number().int().min(10).max(400).optional(), rows: z.number().int().min(2).max(200).optional() }).strict(),
+  'terminal.write': z.object({ sessionId: z.string(), data: z.string().max(100_000) }).strict(),
+  'terminal.resize': z.object({ sessionId: z.string(), cols: z.number().int().min(10).max(400), rows: z.number().int().min(2).max(200) }).strict(),
+  'terminal.close': z.object({ sessionId: z.string() }).strict(),
+  'browser.snapshot': z.object({ workspaceId: z.string(), screenshot: z.boolean().optional() }).strict(),
+  'browser.action': z.object({ workspaceId: z.string(), action: z.string(), args: z.record(z.unknown()).default({}) }).strict(),
 
   'workspace.add': z.object({ path: z.string().min(1), name: z.string().min(1).optional() }).strict(),
   'workspace.quickChat': empty,
@@ -431,6 +437,8 @@ export type ResponseFrame = z.infer<typeof responseSchema>;
 
 // The schema is the single source of truth for event payloads.
 export const eventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('terminal.output'), sessionId: z.string(), workspaceId: z.string(), data: z.string(), sequence: z.number() }),
+  z.object({ type: z.literal('terminal.exit'), sessionId: z.string(), code: z.number() }),
   z.object({ type: z.literal('runtime.ready'), version: z.string(), protocolVersion: z.number() }),
   z.object({ type: z.literal('runtime.error'), code: z.string(), message: z.string() }),
   z.object({ type: z.literal('workspace.updated'), workspace: workspaceSchema }),

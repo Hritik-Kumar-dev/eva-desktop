@@ -45,6 +45,8 @@ import { createCodingRegistry } from '@eva/tools';
 import { buildSystemPrompt, runAgentTurn } from '@eva/agent';
 import { log } from './log.js';
 import { prepareHistory } from './context.js';
+import { TerminalManager } from './terminal.js';
+import { BrowserManager } from './browser.js';
 
 function computeUnifiedDiff(filePath: string, before: string | null, after: string | null): string {
   const tmp = os.tmpdir();
@@ -343,9 +345,13 @@ export class EvaRuntime {
   private authUser: SessionUser | undefined;
   private authRestore?: Promise<void>;
   private closed = false;
+  private readonly terminals: TerminalManager;
+  private readonly browser: BrowserManager;
 
   private constructor(options: RuntimeOptions) {
     this.dataDir = options.dataDir;
+    this.terminals = new TerminalManager((event) => this.emit(event));
+    this.browser = new BrowserManager(options.dataDir);
     this.db = options.database ?? new EvaDatabase(path.join(options.dataDir, 'eva.sqlite'));
     this.manager = new WorkspaceManager({
       db: this.db,
@@ -705,6 +711,12 @@ export class EvaRuntime {
         return { approvalId: view.id, granted: params.granted };
       }
 
+      case 'terminal.open': return this.terminals.open(this.manager.require(params.workspaceId), params.cols, params.rows);
+      case 'terminal.write': this.terminals.write(params.sessionId, params.data); return { ok: true };
+      case 'terminal.resize': this.terminals.resize(params.sessionId, params.cols, params.rows); return { ok: true };
+      case 'terminal.close': this.terminals.close(params.sessionId); return { ok: true };
+      case 'browser.snapshot': this.manager.require(params.workspaceId); return this.browser.snapshot(params.workspaceId, params.screenshot ?? true);
+      case 'browser.action': this.manager.require(params.workspaceId); return this.browser.action(params.workspaceId, params.action, params.args);
       case 'conversation.resume': {
         this.manager.require(params.workspaceId);
         const saved = this.db.getPreference<string | null>(`conversation.active.${params.workspaceId}`, null);
@@ -1325,6 +1337,7 @@ export class EvaRuntime {
       });
 
       const registry = createCodingRegistry();
+      for (const tool of this.browser.tools(workspace.id)) registry.register(tool);
       registry.register({
         name: 'recall_conversation', category: 'read',
         description: 'Search the complete saved history of this conversation for older goals, decisions, code, and tool results, including work before a restart or model change.',
@@ -1706,6 +1719,7 @@ export class EvaRuntime {
     for (const task of tasks) task.controller.abort();
     this.approvals.cancelAll();
     await Promise.allSettled([...tasks.map((task) => task.completion), this.authRestore]);
+    await Promise.allSettled([this.terminals.shutdown(), this.browser.shutdown()]);
     this.db.close();
   }
 }
