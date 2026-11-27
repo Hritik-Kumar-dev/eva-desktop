@@ -1247,3 +1247,5 @@ body.wb-resizing .wb-sidebar { transition: none; }
   .chat-workspace.with-tools { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(350px, 1fr) minmax(260px, 42%); overflow: auto; }
   .workspace-tools { border-left: 0; border-top: 1px solid var(--border); }
 }
+
+.mcp-server { padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 12px; overflow-wrap: anywhere; }

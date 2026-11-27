@@ -47,6 +47,7 @@ import { log } from './log.js';
 import { prepareHistory } from './context.js';
 import { TerminalManager } from './terminal.js';
 import { BrowserManager } from './browser.js';
+import { McpManager } from './mcp.js';
 
 function computeUnifiedDiff(filePath: string, before: string | null, after: string | null): string {
   const tmp = os.tmpdir();
@@ -347,6 +348,7 @@ export class EvaRuntime {
   private closed = false;
   private readonly terminals: TerminalManager;
   private readonly browser: BrowserManager;
+  private readonly mcp: McpManager;
 
   private constructor(options: RuntimeOptions) {
     this.dataDir = options.dataDir;
@@ -358,6 +360,7 @@ export class EvaRuntime {
       worktreesRoot: path.join(options.dataDir, 'worktrees'),
     });
     this.secrets = options.secretStore ?? new SecretToolStore();
+    this.mcp = new McpManager(this.db, this.secrets);
     this.emitEvent = options.emit ?? (() => {});
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.apiBaseUrl =
@@ -711,6 +714,10 @@ export class EvaRuntime {
         return { approvalId: view.id, granted: params.granted };
       }
 
+      case 'mcp.list': return { servers: this.mcp.list() };
+      case 'mcp.save': return this.mcp.save(params.config);
+      case 'mcp.remove': await this.mcp.remove(params.id); return { ok: true };
+      case 'mcp.connect': await this.mcp.connect(params.id); return { servers: this.mcp.list() };
       case 'terminal.open': return this.terminals.open(this.manager.require(params.workspaceId), params.cols, params.rows);
       case 'terminal.write': this.terminals.write(params.sessionId, params.data); return { ok: true };
       case 'terminal.resize': this.terminals.resize(params.sessionId, params.cols, params.rows); return { ok: true };
@@ -1338,6 +1345,7 @@ export class EvaRuntime {
 
       const registry = createCodingRegistry();
       for (const tool of this.browser.tools(workspace.id)) registry.register(tool);
+      for (const tool of await this.mcp.tools()) registry.register(tool);
       registry.register({
         name: 'recall_conversation', category: 'read',
         description: 'Search the complete saved history of this conversation for older goals, decisions, code, and tool results, including work before a restart or model change.',
@@ -1719,7 +1727,7 @@ export class EvaRuntime {
     for (const task of tasks) task.controller.abort();
     this.approvals.cancelAll();
     await Promise.allSettled([...tasks.map((task) => task.completion), this.authRestore]);
-    await Promise.allSettled([this.terminals.shutdown(), this.browser.shutdown()]);
+    await Promise.allSettled([this.terminals.shutdown(), this.browser.shutdown(), this.mcp.shutdown()]);
     this.db.close();
   }
 }

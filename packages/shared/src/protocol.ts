@@ -169,6 +169,10 @@ const empty = z.object({}).strict();
 export const paramsSchemas = {
   'runtime.hello': empty,
   'runtime.health': empty,
+  'mcp.list': empty,
+  'mcp.save': z.object({ config: z.record(z.unknown()) }).strict(),
+  'mcp.remove': z.object({ id: z.string() }).strict(),
+  'mcp.connect': z.object({ id: z.string() }).strict(),
   'terminal.open': z.object({ workspaceId: z.string(), cols: z.number().int().min(10).max(400).optional(), rows: z.number().int().min(2).max(200).optional() }).strict(),
   'terminal.write': z.object({ sessionId: z.string(), data: z.string().max(100_000) }).strict(),
   'terminal.resize': z.object({ sessionId: z.string(), cols: z.number().int().min(10).max(400), rows: z.number().int().min(2).max(200) }).strict(),
