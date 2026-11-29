@@ -1,10 +1,46 @@
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { ToolDefinition } from '@eva/tools';
 
 interface Tab { id: string; session: string; workspaceId: string; dialog?: string }
 interface Pending { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+
+/** Locate a Chromium-based browser on the current OS. */
+async function findBrowser(): Promise<string | undefined> {
+  if (process.env.EVA_BROWSER_PATH) return process.env.EVA_BROWSER_PATH;
+  const candidates: string[] = [];
+  if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
+    );
+  } else if (process.platform === 'win32') {
+    for (const root of [process.env['PROGRAMFILES'], process.env['PROGRAMFILES(X86)'], process.env['LOCALAPPDATA']]) {
+      if (!root) continue;
+      candidates.push(
+        path.join(root, 'Google/Chrome/Application/chrome.exe'),
+        path.join(root, 'Chromium/Application/chrome.exe'),
+        path.join(root, 'Microsoft/Edge/Application/msedge.exe'),
+        path.join(root, 'BraveSoftware/Brave-Browser/Application/brave.exe')
+      );
+    }
+    candidates.push('chrome.exe', 'msedge.exe', 'chromium.exe');
+  } else {
+    candidates.push('google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge');
+  }
+  for (const candidate of candidates) {
+    if (path.isAbsolute(candidate)) {
+      if (await access(candidate).then(() => true, () => false)) return candidate;
+      continue;
+    }
+    const resolved = Bun.which(candidate);
+    if (resolved) return resolved;
+  }
+  return undefined;
+}
 
 /** A private Chromium profile, controlled by both the embedded viewport and agent. */
 export class BrowserManager {
@@ -27,8 +63,8 @@ export class BrowserManager {
     return this.startup;
   }
   private async launch() {
-    const executable = process.env.EVA_BROWSER_PATH || ['google-chrome', 'chromium', 'chromium-browser'].map((name) => Bun.which(name)).find(Boolean);
-    if (!executable) throw new Error('Install Google Chrome or Chromium, or set EVA_BROWSER_PATH to its executable.');
+    const executable = await findBrowser();
+    if (!executable) throw new Error('Install Google Chrome, Chromium or Microsoft Edge, or set EVA_BROWSER_PATH to its executable.');
     const profile = path.join(this.dataDir, 'browser');
     await mkdir(profile, { recursive: true, mode: 0o700 });
     await rm(path.join(profile, 'DevToolsActivePort'), { force: true });

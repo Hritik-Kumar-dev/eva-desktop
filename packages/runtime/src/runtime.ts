@@ -39,7 +39,7 @@ import {
 } from '@eva/shared';
 import { LocalExecutor } from './executor.js';
 import { WorkspaceManager, parseGitHubRemote } from './workspace.js';
-import { SecretToolStore, type SecretStore } from './secrets.js';
+import { createSecretStore, type SecretStore } from './secrets.js';
 import { createGitHubBridge } from './githubBridge.js';
 import { createCodingRegistry } from '@eva/tools';
 import { buildSystemPrompt, runAgentTurn } from '@eva/agent';
@@ -361,7 +361,7 @@ export class EvaRuntime {
       db: this.db,
       worktreesRoot: path.join(options.dataDir, 'worktrees'),
     });
-    this.secrets = options.secretStore ?? new SecretToolStore();
+    this.secrets = options.secretStore ?? createSecretStore(options.dataDir);
     this.mcp = new McpManager(this.db, this.secrets);
     this.emitEvent = options.emit ?? (() => {});
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);

@@ -110,7 +110,7 @@ export function ProviderForm({
       {!isLocal || kind === 'openai-compatible' ? (
         <Field
           label={isLocal ? 'API key (optional)' : 'API key'}
-          hint="Stored in the Linux keyring, never in the database or logs."
+          hint="Stored in your OS keychain, never in the database or logs."
         >
           <input
             type="password"

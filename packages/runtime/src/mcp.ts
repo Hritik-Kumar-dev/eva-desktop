@@ -66,8 +66,13 @@ export class McpManager {
     const client = new Client({ name: 'eva-desktop', version: '0.1.0' }, { capabilities: {} });
     try {
       const secret = JSON.parse(await this.secrets.get(`mcp.${config.id}`) ?? '{}');
+      const baseEnv: Record<string, string> = {};
+      for (const key of ['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'windir', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP']) {
+        const value = process.env[key];
+        if (value !== undefined) baseEnv[key] = value;
+      }
       const transport = config.transport === 'stdio'
-        ? new StdioClientTransport({ command: config.command!, args: config.args, cwd: config.cwd, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...secret.env }, stderr: 'ignore' })
+        ? new StdioClientTransport({ command: config.command!, args: config.args, cwd: config.cwd, env: { ...baseEnv, ...secret.env }, stderr: 'ignore' })
         : config.transport === 'sse'
           ? new SSEClientTransport(new URL(config.url!), { requestInit: { headers: secret.headers } })
           : new StreamableHTTPClientTransport(new URL(config.url!), { requestInit: { headers: secret.headers } });

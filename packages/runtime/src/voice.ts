@@ -14,6 +14,31 @@ export type VoiceConfig = z.infer<typeof voiceConfigSchema>;
 export interface VoiceTarget { workspaceId: string; conversationId?: string }
 export interface SpeechProvider { baseUrl: string; apiKey?: string }
 
+const IS_WINDOWS = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
+
+/** Path to a virtual-environment executable (bin/ on POSIX, Scripts/ on Windows). */
+function venvBin(venv: string, name: string): string {
+  return IS_WINDOWS
+    ? path.join(venv, 'Scripts', `${name}.exe`)
+    : path.join(venv, 'bin', name);
+}
+
+function systemPython(): string {
+  return IS_WINDOWS ? 'python' : 'python3';
+}
+
+/** FFmpeg input flags for the default (or configured) capture device. */
+function captureAudioArgs(microphone: string): string[] {
+  if (IS_WINDOWS) {
+    return ['-f', 'dshow', '-i', `audio=${microphone}`];
+  }
+  if (IS_MAC) {
+    return ['-f', 'avfoundation', '-i', microphone === 'default' ? ':0' : microphone];
+  }
+  return ['-f', 'pulse', '-i', microphone];
+}
+
 const PYTHON_WORKER = `import sys, json
 from faster_whisper import WhisperModel
 if sys.argv[1] == 'setup':
@@ -53,6 +78,7 @@ export class VoiceManager {
   private setupAbort?: AbortController;
   private state = 'idle';
   private message = '';
+  private windowsDevice?: string;
   private closed = false;
   private readonly directory: string;
   constructor(dataDir: string, private getConfig: () => VoiceConfig,
@@ -95,13 +121,13 @@ export class VoiceManager {
     await rm(path.join(this.directory, 'ready'), { force: true });
     this.status('installing', 'Installing local speech engines…');
     const venv = path.join(this.directory, 'python');
-    const python = path.join(venv, 'bin/python');
+    const python = venvBin(venv, 'python');
     const environmentExists = await access(python).then(() => true, () => false);
     if (Bun.which('uv')) {
       if (!environmentExists) await this.command(['uv', 'venv', '--python', '3.12', venv], { timeout: 180_000 });
       await this.command(['uv', 'pip', 'install', '--python', python, 'faster-whisper==1.2.1', 'av==16.0.1', 'piper-tts>=1.3,<2'], { timeout: 600_000 });
     } else {
-      if (!environmentExists) await this.command(['python3', '-m', 'venv', venv]);
+      if (!environmentExists) await this.command([systemPython(), '-m', 'venv', venv]);
       await this.command([python, '-m', 'pip', 'install', 'faster-whisper==1.2.1', 'av==16.0.1', 'piper-tts>=1.3,<2'], { timeout: 600_000 });
     }
     await writeFile(path.join(this.directory, 'transcribe.py'), PYTHON_WORKER, { mode: 0o600 });
@@ -115,6 +141,21 @@ export class VoiceManager {
     await writeFile(path.join(this.directory, 'ready'), 'Whisper base multilingual; Piper Lessac medium\n', { mode: 0o600 });
     this.status('idle', 'Local voice is ready.');
   }
+  /** Windows (dshow) has no "default" capture alias, so resolve the first device. */
+  private async windowsMicrophone(): Promise<string> {
+    if (this.windowsDevice) return this.windowsDevice;
+    let output = '';
+    try {
+      const child = Bun.spawn(['ffmpeg', '-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'],
+        { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+      output = await new Response(child.stderr).text().catch(() => '');
+      await child.exited;
+    } catch { return 'default'; }
+    const section = output.split('DirectShow audio devices')[1] ?? '';
+    const device = section.match(/"([^"]+)"/)?.[1];
+    if (device) this.windowsDevice = device;
+    return device ?? 'default';
+  }
   async toggle(target: VoiceTarget) {
     if (!this.getConfig().enabled) throw new Error('Enable voice in Settings first.');
     if (this.recording) return this.finishRecording();
@@ -127,10 +168,14 @@ export class VoiceManager {
       const directory = await mkdtemp(path.join(this.directory, 'capture-'));
       const file = path.join(directory, 'input.wav');
       let child: Bun.Subprocess;
+      const configuredMicrophone = this.getConfig().microphone;
+      const microphone = IS_WINDOWS && configuredMicrophone === 'default'
+        ? await this.windowsMicrophone()
+        : configuredMicrophone;
       try {
-        child = Bun.spawn(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'pulse', '-i', this.getConfig().microphone,
-          '-ac', '1', '-ar', '16000', '-t', '120', '-y', file], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
-      } catch (e) { await rm(directory, { recursive: true, force: true }); throw new Error(`Microphone recording needs FFmpeg with PulseAudio support: ${String(e)}`); }
+        child = Bun.spawn(['ffmpeg', '-hide_banner', '-loglevel', 'error', ...captureAudioArgs(microphone),
+          '-ac', '1', '-ar', '16000', '-t', '120', '-y', file], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+      } catch (e) { await rm(directory, { recursive: true, force: true }); throw new Error(`Microphone recording needs FFmpeg with audio-capture support: ${String(e)}`); }
       this.recording = { process: child, file, directory, target };
       this.status('listening', 'Listening. Press the shortcut again to send.');
       void child.exited.then(() => {
@@ -144,7 +189,7 @@ export class VoiceManager {
     const controller = new AbortController(); this.captureAbort = controller;
     this.status('transcribing', 'Transcribing…');
     try {
-      recording.process.kill('SIGINT'); await recording.process.exited;
+      await this.stopCapture(recording.process);
       const audio = await readFile(recording.file).catch(() => { throw new Error('Could not record the microphone. Check your sound input device.'); });
       if (audio.length < 3200) throw new Error('No audio recorded. Check your microphone and try again.');
       const text = await this.transcribeAudio(audio, controller.signal);
@@ -154,6 +199,20 @@ export class VoiceManager {
     } catch (error) { if (!controller.signal.aborted) this.status('error', error instanceof Error ? error.message : String(error)); }
     finally { this.converting = false; this.captureAbort = undefined; await rm(recording.directory, { recursive: true, force: true }); }
   }
+  /** Stop FFmpeg cleanly so the WAV header is finalized on every OS. */
+  private async stopCapture(process: Bun.Subprocess): Promise<void> {
+    try {
+      if (process.stdin && typeof process.stdin !== 'number') {
+        process.stdin.write('q');
+        process.stdin.end();
+      } else {
+        process.kill('SIGINT');
+      }
+    } catch {
+      process.kill();
+    }
+    await process.exited;
+  }
   async transcribeAudio(audio: Uint8Array, signal = new AbortController().signal): Promise<string> {
     const config = this.getConfig();
     const local = async () => {
@@ -161,7 +220,7 @@ export class VoiceManager {
       const dir = await mkdtemp(path.join(this.directory, 'transcribe-'));
       try {
         const file = path.join(dir, 'input.wav'); await writeFile(file, audio, { mode: 0o600 });
-        const output = await this.command([path.join(this.directory, 'python/bin/python'), path.join(this.directory, 'transcribe.py'), file, path.join(this.directory, 'whisper-base'), config.language], { signal });
+        const output = await this.command([venvBin(path.join(this.directory, 'python'), 'python'), path.join(this.directory, 'transcribe.py'), file, path.join(this.directory, 'whisper-base'), config.language], { signal });
         return String(JSON.parse(output.trim()).text ?? '').trim();
       } finally { await rm(dir, { recursive: true, force: true }); }
     };
@@ -209,7 +268,7 @@ export class VoiceManager {
     const config = this.getConfig(); const file = path.join(directory, 'speech.wav');
     const local = async () => {
       await access(path.join(this.directory, 'ready')).catch(() => { throw new Error('Set up local voice in Settings to download speech models.'); });
-      await this.command([path.join(this.directory, 'python/bin/piper'), '-m', path.join(this.directory, 'lessac.onnx'), '-f', file], { input: text, signal });
+      await this.command([venvBin(path.join(this.directory, 'python'), 'piper'), '-m', path.join(this.directory, 'lessac.onnx'), '-f', file], { input: text, signal });
       return file;
     };
     if (config.mode === 'local') return local();
@@ -231,7 +290,7 @@ export class VoiceManager {
   async cancel() {
     await this.stopSpeaking(); this.captureAbort?.abort();
     const recording = this.recording; this.recording = undefined;
-    if (recording) { recording.process.kill('SIGINT'); await recording.process.exited; await rm(recording.directory, { recursive: true, force: true }); }
+    if (recording) { await this.stopCapture(recording.process); await rm(recording.directory, { recursive: true, force: true }); }
     this.status('idle');
   }
   async shutdown() { this.closed = true; this.setupAbort?.abort(); await this.cancel(); await Promise.allSettled([this.speechQueue, this.setupPromise]); }

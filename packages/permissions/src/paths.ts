@@ -38,9 +38,26 @@ const SENSITIVE_HOME_ENTRIES = [
   '.config/chromium',
   '.config/BraveSoftware',
   '.config/eva-desktop',
+  // macOS credential stores and app state
+  'Library/Keychains',
+  'Library/Application Support/eva-desktop',
+  'Library/Application Support/Google/Chrome',
+  // Windows credential stores and app state
+  'AppData/Roaming/eva-desktop',
+  'AppData/Local/eva-desktop',
+  'AppData/Roaming/Microsoft/Credentials',
+  'AppData/Local/Google/Chrome',
 ];
 
 const SENSITIVE_SYSTEM_PREFIXES = ['/etc', '/root', '/boot', '/proc', '/sys', '/dev', '/run'];
+
+/** Windows system directories that hold OS credentials and configuration. */
+function windowsSystemPrefixes(): string[] {
+  if (process.platform !== 'win32') return [];
+  return [process.env.SystemRoot, process.env.ProgramData].filter(
+    (value): value is string => Boolean(value)
+  );
+}
 
 /** Directory names that carry credentials or agent state, denied for direct file access. */
 const SENSITIVE_BASENAMES = new Set(['.git-credentials', 'id_rsa', 'id_ed25519', '.netrc', '.pgpass']);
@@ -54,7 +71,7 @@ export function isSensitivePath(absolutePath: string): boolean {
     if (resolved === sensitive || resolved.startsWith(`${sensitive}${path.sep}`)) return true;
   }
 
-  for (const prefix of SENSITIVE_SYSTEM_PREFIXES) {
+  for (const prefix of [...SENSITIVE_SYSTEM_PREFIXES, ...windowsSystemPrefixes()]) {
     if (resolved === prefix || resolved.startsWith(`${prefix}${path.sep}`)) return true;
   }
 

@@ -287,7 +287,7 @@ export class WorkspaceManager {
     if (!info.isDirectory()) {
       throw new EvaError('invalid_path', `Not a directory: ${root}`);
     }
-    if (root === '/' || root === os.homedir()) {
+    if (path.parse(root).root === root || root === os.homedir()) {
       throw new EvaError(
         'workspace_denied',
         'Select a project directory, not the filesystem root or your home directory',

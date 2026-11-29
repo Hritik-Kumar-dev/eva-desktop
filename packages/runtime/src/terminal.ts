@@ -6,6 +6,14 @@ interface Session {
   output: string; sequence: number; exited: boolean;
 }
 
+/** The user's login shell, or the platform default when SHELL is unset. */
+function defaultShell(): { command: string; args: string[] } {
+  if (process.platform === 'win32') {
+    return { command: process.env.COMSPEC || 'cmd.exe', args: [] };
+  }
+  return { command: process.env.SHELL || '/bin/bash', args: ['-l'] };
+}
+
 /** Real PTYs survive navigation and are isolated by project. */
 export class TerminalManager {
   private sessions = new Map<string, Session>();
@@ -26,7 +34,8 @@ export class TerminalManager {
       },
     });
     try {
-      const child = Bun.spawn([process.env.SHELL || '/bin/bash', '-l'], {
+      const shell = defaultShell();
+      const child = Bun.spawn([shell.command, ...shell.args], {
         cwd: workspace.root, terminal, env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
       });
       session = { id, workspaceId: workspace.id, process: child, terminal, output: '', sequence: 0, exited: false };
@@ -52,7 +61,10 @@ export class TerminalManager {
     if (!session) return;
     session.terminal.close(); // SIGHUP to the controlling shell and its foreground job.
     session.process.kill();
-    const timer = setTimeout(() => { if (session.process.exitCode === null) session.process.kill('SIGKILL'); }, 2000);
+    const timer = setTimeout(() => {
+      if (session.process.exitCode !== null) return;
+      try { session.process.kill('SIGKILL'); } catch { session.process.kill(); }
+    }, 2000);
     timer.unref();
     void session.process.exited.finally(() => clearTimeout(timer));
     this.sessions.delete(id);

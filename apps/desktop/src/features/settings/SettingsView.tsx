@@ -60,7 +60,7 @@ export function SettingsView(): JSX.Element {
       <PageHeader
         eyebrow="Preferences"
         title="Settings"
-        description="Providers, model routing, autonomy, and account controls. Credentials stay in the Linux keyring. Model requests go directly to your chosen provider."
+        description="Providers, model routing, autonomy, and account controls. Credentials stay in your OS keychain. Model requests go directly to your chosen provider."
       />
 
       {error ? <div role="alert" className="hint danger-text">{error}</div> : null}

@@ -2,6 +2,7 @@
 // the default path spawns a binary with an argv array (no metacharacter risk).
 
 import { z } from 'zod';
+import path from 'node:path';
 import { assessCommand } from '@eva/permissions';
 import { fail, ok, type ToolDefinition } from './types.js';
 
@@ -10,6 +11,18 @@ const PREVIEW_LIMIT = 8_000;
 function preview(stdout: string, stderr: string): string {
   const combined = [stdout, stderr].filter(Boolean).join('\n');
   return combined.length > PREVIEW_LIMIT ? `${combined.slice(0, PREVIEW_LIMIT)}\n…[truncated]` : combined;
+}
+
+/** Shell mode uses the platform's command interpreter (inputs are injectable for tests). */
+export function shellArgv(
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+  comspec: string | undefined = process.env.COMSPEC
+): string[] {
+  if (platform === 'win32') {
+    return [comspec || 'cmd.exe', '/d', '/s', '/c', command];
+  }
+  return ['/bin/sh', '-c', command];
 }
 
 export const runCommandTool: ToolDefinition<{
@@ -37,7 +50,7 @@ export const runCommandTool: ToolDefinition<{
       timeoutMs: { type: 'number', description: 'Timeout in ms (default 120000)' },
       shell: {
         type: 'boolean',
-        description: 'Run "command" through /bin/sh -c (dangerous, requires approval)',
+        description: 'Run "command" through the system shell (dangerous, requires approval)',
       },
       env: {
         type: 'object',
@@ -55,7 +68,7 @@ export const runCommandTool: ToolDefinition<{
     env: z.record(z.string(), z.string()).optional(),
   }),
   assess: (args) => {
-    const argv = args.shell ? ['/bin/sh', '-c', args.command] : [args.command, ...args.args];
+    const argv = args.shell ? shellArgv(args.command) : [args.command, ...args.args];
     const escalation = assessCommand(argv);
     return {
       title: args.shell ? 'Run shell command' : 'Run command',
@@ -72,16 +85,16 @@ export const runCommandTool: ToolDefinition<{
   execute: async (args, context) => {
     const resolvedCwd = await context.executor.resolve(args.cwd);
     if (!resolvedCwd.ok) return fail(resolvedCwd.code, resolvedCwd.reason);
-    if (!args.shell && args.command.includes('/')) {
+    if (!args.shell && /[/\\]/.test(args.command)) {
       // Absolute binaries outside the workspace (e.g. /bin/bash) are fine, but
       // a relative path must stay inside the workspace.
-      if (!args.command.startsWith('/')) {
+      if (!path.isAbsolute(args.command)) {
         const checked = await context.executor.resolve(args.command);
         if (!checked.ok) return fail(checked.code, checked.reason);
       }
     }
 
-    const argv = args.shell ? ['/bin/sh', '-c', args.command] : [args.command, ...args.args];
+    const argv = args.shell ? shellArgv(args.command) : [args.command, ...args.args];
 
     const result = await context.executor.exec(argv, {
       cwd: resolvedCwd.relativePath,

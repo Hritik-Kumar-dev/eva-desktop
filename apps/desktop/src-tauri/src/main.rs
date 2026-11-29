@@ -117,10 +117,11 @@ fn resolve_runtime(_app: &AppHandle) -> Result<(String, Vec<String>), String> {
     #[cfg(not(debug_assertions))]
     {
         if let Ok(resource_dir) = _app.path().resource_dir() {
+            let exe = format!("eva-runtime{}", std::env::consts::EXE_SUFFIX);
             for candidate in [
-                resource_dir.join("eva-runtime"),
-                resource_dir.join("binaries/eva-runtime"),
-                resource_dir.join("bin/eva-runtime"),
+                resource_dir.join(&exe),
+                resource_dir.join("binaries").join(&exe),
+                resource_dir.join("bin").join(&exe),
             ] {
                 if candidate.is_file() {
                     return Ok((candidate.to_string_lossy().to_string(), Vec::new()));
@@ -605,7 +606,7 @@ fn main() {
 
             // Development builds and AppImages have no install-time desktop
             // entry, so register `eva://` for this executable now.
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             {
                 if let Err(error) = app.deep_link().register_all() {
                     eprintln!("[eva] deep link registration failed: {error}");

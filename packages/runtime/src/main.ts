@@ -19,6 +19,13 @@ import { createEvaRuntime } from './runtime.js';
 import { log } from './log.js';
 
 function defaultDataDir(): string {
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(base, 'eva-desktop');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'eva-desktop');
+  }
   const base = process.env.XDG_DATA_HOME ?? path.join(os.homedir(), '.local', 'share');
   return path.join(base, 'eva-desktop');
 }

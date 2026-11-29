@@ -28,7 +28,9 @@ if (!existsSync(entry)) {
 }
 
 mkdirSync(outDir, { recursive: true });
-const outfile = path.join(outDir, 'eva-runtime');
+// Windows executables need the .exe suffix for the OS to run them.
+const extension = target.includes('windows') || process.platform === 'win32' ? '.exe' : '';
+const outfile = path.join(outDir, `eva-runtime${extension}`);
 
 console.log(`Compiling ${path.relative(root, entry)} -> ${path.relative(root, outfile)} (${target})`);
 await $`bun build ${entry} --compile --target=${target} --outfile ${outfile}`;
