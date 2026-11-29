@@ -37,6 +37,12 @@ jobs:
             artifact: eva-macos-arm64
             bundles: |
               apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          # macos-15-intel is the last x64 macOS image (available until August 2027).
+          - name: macOS x64
+            os: macos-15-intel
+            artifact: eva-macos-x64
+            bundles: |
+              apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
           - name: Windows x64
             os: windows-latest
             artifact: eva-windows-x64
