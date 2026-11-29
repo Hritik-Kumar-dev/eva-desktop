@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, type Nav } from './store.js';
 import { BrandMark, Icon, type IconName } from './components/Icon.js';
 import { StatusDot } from './components.js';
-import { VoiceControls } from './features/voice/VoiceControls.js';
 import { WorkspaceTools } from './features/tools/WorkspaceTools.js';
 import { ChatView } from './features/chat/ChatView.js';
 import { ThreadsView } from './features/threads/ThreadsView.js';
@@ -230,7 +229,6 @@ function DesktopShell(): JSX.Element {
           <header className="topbar">
             <span className="breadcrumb-current">{TITLES[state.nav]}</span>
             <span className="spacer" />
-            <VoiceControls />
             <div className="workspace-switcher">
               <Icon name="folder" size={14} />
               <select value={workspace?.id ?? ''} onChange={(event) => {

@@ -3,6 +3,7 @@ import { useApp } from '../../store.js';
 import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText } from '../../components.js';
 import { BrandMark, Icon } from '../../components/Icon.js';
 import { selectableChatModels } from '../../models.js';
+import { VoiceControls } from '../voice/VoiceControls.js';
 import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
 
@@ -260,6 +261,7 @@ export function ChatView(): JSX.Element {
           />
 
           <div className="composer-bar">
+            <VoiceControls />
             <span className="composer-hint">
               <kbd>Enter</kbd> send <span className="hint-separator">·</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> new line
             </span>
