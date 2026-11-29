@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Eva — a local-first AI development agent for Linux",
+  "description": "Eva — a local-first AI development agent for Linux, macOS and Windows",
   "license": "MIT",
   "workspaces": [
     "apps/*",
@@ -16,7 +16,7 @@
     "desktop:dev": "bun run --cwd apps/desktop dev",
     "desktop:build": "bun run --cwd apps/desktop build",
     "desktop:tauri": "bun run --cwd apps/desktop tauri",
-    "desktop:tauri:dev": "bun run --cwd apps/desktop tauri dev",
+    "desktop:tauri:dev": "bun run scripts/desktop-dev.ts",
     "desktop:tauri:build": "bun run runtime:build && bun run --cwd apps/desktop tauri build",
     "runtime:build": "bun run scripts/build-runtime.ts",
     "cli": "bun run apps/cli/src/main.ts",
