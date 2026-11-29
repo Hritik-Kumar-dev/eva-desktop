@@ -1,8 +1,22 @@
 # Eva
 
-Eva is a local-first AI development agent for Linux. It reads, edits, runs and verifies real code on your machine, and can take a change from a local branch to a GitHub pull request.
+Eva is a local-first AI development agent for Linux, macOS and Windows. It reads, edits, runs and verifies real code on your machine, and can take a change from a local branch to a GitHub pull request.
 
 This repository is the desktop evolution of the original Eva CLI. The legacy CLI at `../eva-agent` is left untouched; this project ports its dependency-free logic and replaces the sandboxed execution layer with a local runtime.
+
+## Screenshots
+
+![Eva running a coding task with the chat, project explorer, live changes and diff review in one window](apps/desktop/src/screenshots/eva1.png)
+
+| Chat, tool activity and command output | Source control with the staged diff |
+| --- | --- |
+| ![Tool calls, a failed build and its diagnostics in the conversation](apps/desktop/src/screenshots/eva105.png) | ![Source control view showing a staged file and its diff](apps/desktop/src/screenshots/eva102.png) |
+| **Commit, branch and push from the conversation** | **Task history and the execution journal** |
+| ![Approved command running git stage, commit, branch and push](apps/desktop/src/screenshots/eva101.png) | ![Task history with per-task verification status and event log](apps/desktop/src/screenshots/eva104.png) |
+
+| GitHub sign-in, the Eva GitHub App and connected repositories |
+| --- |
+| ![GitHub settings with a connected account, the Eva GitHub App and the repository list](apps/desktop/src/screenshots/eva103.png) |
 
 ## What runs where
 
@@ -18,7 +32,11 @@ Coding execution is local. The account service never receives source code, conve
 
 ## Quick start (development)
 
-Requirements: Bun ≥ 1.4.2, Rust ≥ 1.90, `webkit2gtk-4.1`, `libappindicator3`, `librsvg2`, and Git.
+Requirements: Bun ≥ 1.4.2, Rust ≥ 1.90, Git, and the Tauri 2 system dependencies for your OS:
+
+- **Linux:** `webkit2gtk-4.1`, `libappindicator3`, `librsvg2` (plus `libssl-dev` and `patchelf` for release builds).
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+- **Windows:** Microsoft C++ Build Tools and WebView2 (preinstalled on Windows 10/11).
 
 ```bash
 bun install
@@ -39,11 +57,11 @@ The interface keeps chat, worktree threads, task history, and change review toge
 
 The desktop development server uses `127.0.0.1:1420`. Opening that URL alone shows a shell-required message; run `bun run desktop:tauri:dev` for the working agent. Debug builds use the runtime source; packaged builds use the compiled sidecar.
 
-Provider keys and the GitHub refresh token are stored with the Linux keyring via `secret-tool` (Ubuntu package `libsecret-tools`; the `.deb` declares it). If no keyring is available Eva still completes sign-in but warns that the session cannot be restored; install `libsecret-tools` and run a keyring daemon (gnome-keyring/KWallet) for persistence.
+Provider keys and the GitHub refresh token are stored in the OS credential store: the Linux keyring via `secret-tool` (Ubuntu package `libsecret-tools`; the `.deb` declares it), the macOS login Keychain, or Windows DPAPI-encrypted files under the app data directory. If the store is unavailable Eva still completes sign-in but warns that the session cannot be restored; on Linux, install `libsecret-tools` and run a keyring daemon (gnome-keyring/KWallet) for persistence.
 
 ## Voice and workspace tools
 
-- **Voice:** Settings → Voice supports your existing OpenAI/speech-compatible API, local Whisper + Piper, or automatic API-to-local fallback. Enable voice and save. Ctrl+Space toggles listening and sends the transcription; it works while minimized on GNOME (Wayland or X11) and through native shortcuts on X11. Other Wayland desktops can bind `eva-desktop --voice-toggle` in system keyboard settings. Replies, failures, and permission requests are spoken; say “approve” or “deny” when one permission is pending. Starting a recording interrupts speech. Cancel discards the recording. Clips are deleted after processing.
+- **Voice:** Settings → Voice supports your existing OpenAI/speech-compatible API, local Whisper + Piper, or automatic API-to-local fallback. Enable voice and save. Ctrl+Space toggles listening and sends the transcription; it works while minimized on GNOME (Wayland or X11) and through native shortcuts on X11. Other Wayland desktops can bind `eva-desktop --voice-toggle` in system keyboard settings. On macOS and Windows the global shortcut plugin registers the same binding (macOS may ask for Accessibility permission). Recording uses FFmpeg with PulseAudio on Linux, AVFoundation on macOS, and DirectShow on Windows; on Windows, “default” picks the first detected capture device. Replies, failures, and permission requests are spoken; say “approve” or “deny” when one permission is pending. Starting a recording interrupts speech. Cancel discards the recording. Clips are deleted after processing.
 - **Local voice:** “Set up local voice” installs isolated Python packages and downloads multilingual Whisper base plus the English Piper Lessac voice. Python with venv support (or `uv`), FFmpeg, internet for initial downloads, and disk space are required. Local processing is offline after setup. API processing sends audio/text to your chosen provider and can incur its normal charges. `bun run scripts/smoke-voice.ts` verifies installed local speech and a configured OpenAI API with a synthetic sample.
 - **Browser:** the built-in Chromium viewport supports tabs, navigation, clicking, typing, paste, and scrolling. EVA's browser tools operate the same project tab. Install Chrome/Chromium, or set `EVA_BROWSER_PATH`. EVA uses its own persistent browser profile; it does not reuse your normal browser's cookies. Some websites restrict automated/headless browsers.
 - **Terminal:** a real PTY shell per project, with input, ANSI output, resize, and session reuse while switching views. Shells end when EVA exits; terminal commands run as your OS account.
