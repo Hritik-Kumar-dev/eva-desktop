@@ -33,7 +33,7 @@ jobs:
               apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm
               apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
           - name: macOS arm64
-            os: macos-14
+            os: macos-15
             artifact: eva-macos-arm64
             bundles: |
               apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
