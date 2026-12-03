@@ -81,6 +81,33 @@ const PROVIDER_SECRET_PREFIX = 'provider.';
 const AUTH_REFRESH_SECRET = 'auth.refresh';
 const IGNORED_TREE_DIRS = new Set(['.git', 'node_modules', 'dist', 'target', '.turbo', 'coverage', '.next']);
 const MAX_READ_BYTES = 1024 * 1024;
+const MAX_MEDIA_BYTES = 32 * 1024 * 1024;
+const MEDIA_TYPES: Record<string, { kind: 'image' | 'video' | 'audio'; mime: string }> = {
+  png: { kind: 'image', mime: 'image/png' },
+  jpg: { kind: 'image', mime: 'image/jpeg' },
+  jpeg: { kind: 'image', mime: 'image/jpeg' },
+  gif: { kind: 'image', mime: 'image/gif' },
+  webp: { kind: 'image', mime: 'image/webp' },
+  avif: { kind: 'image', mime: 'image/avif' },
+  bmp: { kind: 'image', mime: 'image/bmp' },
+  ico: { kind: 'image', mime: 'image/x-icon' },
+  mp4: { kind: 'video', mime: 'video/mp4' },
+  m4v: { kind: 'video', mime: 'video/mp4' },
+  webm: { kind: 'video', mime: 'video/webm' },
+  ogv: { kind: 'video', mime: 'video/ogg' },
+  mov: { kind: 'video', mime: 'video/quicktime' },
+  mp3: { kind: 'audio', mime: 'audio/mpeg' },
+  wav: { kind: 'audio', mime: 'audio/wav' },
+  ogg: { kind: 'audio', mime: 'audio/ogg' },
+  m4a: { kind: 'audio', mime: 'audio/mp4' },
+  flac: { kind: 'audio', mime: 'audio/flac' },
+  aac: { kind: 'audio', mime: 'audio/aac' },
+};
+
+function mediaTypeOf(filePath: string): { kind: 'image' | 'video' | 'audio'; mime: string } | undefined {
+  const ext = path.extname(filePath).slice(1).toLowerCase();
+  return MEDIA_TYPES[ext];
+}
 
 type GitEntryKind = 'M' | 'A' | 'D' | 'R' | 'C' | '?' | 'U';
 
@@ -781,6 +808,21 @@ export class EvaRuntime {
         this.db.setPreference(`conversation.active.${conversation.workspaceId}`, conversation.id);
         return { messages: this.db.listMessages(conversation.id, params.limit) };
       }
+      case 'conversation.delete': {
+        const conversation = this.db.getConversation(params.conversationId);
+        if (!conversation) throw new EvaError('not_found', 'Unknown conversation');
+        const running = [...this.running.keys()].some(
+          (taskId) => this.db.getTask(taskId)?.conversationId === conversation.id
+        );
+        if (running) throw new EvaError('validation', 'Stop the running task before deleting this chat');
+        this.db.transaction(() => {
+          this.db.deleteConversation(conversation.id);
+          if (this.db.getPreference<string | null | undefined>(`conversation.active.${conversation.workspaceId}`, undefined) === conversation.id) {
+            this.db.setPreference(`conversation.active.${conversation.workspaceId}`, null);
+          }
+        });
+        return { ok: true };
+      }
 
       case 'auth.begin':
         return this.beginAuth();
@@ -937,6 +979,29 @@ export class EvaRuntime {
         return { written: true, path: written.relativePath, bytes: written.bytes };
       }
 
+      case 'file.media': {
+        const workspace = this.manager.require(params.workspaceId);
+        const executor = new LocalExecutor(workspace);
+        const resolved = await executor.resolve(params.path);
+        if (!resolved.ok) throw new EvaError(resolved.code, resolved.reason);
+        const stat = await executor.stat(resolved.relativePath);
+        if (!stat.isFile) throw new EvaError('validation', `Not a file: ${params.path}`);
+        const media = mediaTypeOf(resolved.relativePath);
+        if (!media) return { path: resolved.relativePath, kind: null, mime: null, size: stat.size, dataUrl: null };
+        if (stat.size > MAX_MEDIA_BYTES) {
+          throw new EvaError('validation',
+            `This file is ${Math.ceil(stat.size / (1024 * 1024))} MB; previews are limited to ${MAX_MEDIA_BYTES / (1024 * 1024)} MB.`);
+        }
+        const bytes = await fs.promises.readFile(resolved.absolutePath);
+        return {
+          path: resolved.relativePath,
+          kind: media.kind,
+          mime: media.mime,
+          size: stat.size,
+          dataUrl: `data:${media.mime};base64,${bytes.toString('base64')}`,
+        };
+      }
+
       case 'file.create': {
         const workspace = this.manager.require(params.workspaceId);
         const executor = new LocalExecutor(workspace);
@@ -999,8 +1064,35 @@ export class EvaRuntime {
         if (result.code !== 0) {
           throw new EvaError('tool_failed', (result.stderr || result.stdout).trim() || 'git status failed');
         }
+        const prefix = await this.repoPrefix(workspace);
+        // Per-file line counts make the changed-files list readable. Runs are
+        // best-effort: a diff failure should not hide the file status.
+        const [unstagedCounts, stagedCounts] = await Promise.all([
+          executor.exec(['git', 'diff', '--numstat', '--no-renames', '--no-color'], { cwd: '.', timeoutMs: 30_000 }),
+          executor.exec(['git', 'diff', '--cached', '--numstat', '--no-renames', '--no-color'], { cwd: '.', timeoutMs: 30_000 }),
+        ]);
+        const normalizeCounts = (stdout: string) => {
+          const counts: Record<string, { additions: number; deletions: number }> = {};
+          for (const line of stdout.split('\n')) {
+            const match = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+            if (!match) continue;
+            const [, additions, deletions, rawPath] = match;
+            const inside = prefix ? `${prefix}/` : '';
+            if (inside && !rawPath!.startsWith(inside)) continue;
+            const filePath = inside ? rawPath!.slice(inside.length) : rawPath!;
+            counts[filePath] = {
+              additions: additions === '-' ? 0 : Number(additions),
+              deletions: deletions === '-' ? 0 : Number(deletions),
+            };
+          }
+          return counts;
+        };
         return {
-          ...normalizeStatusPaths(parseGitStatus(result.stdout), await this.repoPrefix(workspace)),
+          ...normalizeStatusPaths(parseGitStatus(result.stdout), prefix),
+          stats: {
+            staged: normalizeCounts(stagedCounts.code === 0 ? stagedCounts.stdout : ''),
+            unstaged: normalizeCounts(unstagedCounts.code === 0 ? unstagedCounts.stdout : ''),
+          },
           status: result.stdout.replace(/\0/g, '\n').trim(),
         };
       }
@@ -1418,6 +1510,49 @@ export class EvaRuntime {
             .map(({ index, message }) => ({ index, role: message.role, content: message.content.slice(0, 8000),
               ...(message.role === 'assistant' ? { toolCalls: message.toolCalls } : {}) }));
           return { ok: true, summary: `Found ${matches.length} saved messages`, data: matches };
+        },
+      });
+      registry.register({
+        name: 'create_project', category: 'high_impact',
+        description: 'Create a brand-new project folder at an absolute path, register it as an Eva project, add a README, and initialise a git repository. Use this when the user asks you to create a new project at a specific location, then write its files with absolute paths inside that folder.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Absolute path of the new project folder, e.g. /work/projects/my-app' },
+            name: { type: 'string', description: 'Project name (defaults to the folder name)' },
+            initGit: { type: 'boolean', description: 'Initialise a git repository (default true)' },
+          },
+          required: ['path'],
+        },
+        schema: z.object({
+          path: z.string().min(1),
+          name: z.string().min(1).max(120).optional(),
+          initGit: z.boolean().default(true),
+        }),
+        assess: ({ path: target }) => ({
+          title: 'Create project',
+          preview: target,
+          paths: [target],
+          reason: 'Creates and registers a new project folder',
+        }),
+        execute: async ({ path: target, name, initGit }) => {
+          try {
+            const project = await this.manager.createProject({
+              path: target,
+              ...(name ? { name } : {}),
+              initGit,
+            });
+            this.emit({ type: 'workspace.updated', workspace: project });
+            return {
+              ok: true,
+              summary: `Created project ${project.name} at ${project.root}`,
+              data: { id: project.id, name: project.name, root: project.root },
+              preview: `${project.root}\nWrite files with absolute paths inside this folder.`,
+            };
+          } catch (error) {
+            const eva = EvaError.from(error, 'tool_failed');
+            return { ok: false, summary: eva.message, error: { code: eva.code, message: eva.message } };
+          }
         },
       });
 

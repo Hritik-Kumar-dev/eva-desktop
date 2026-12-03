@@ -82,6 +82,40 @@ function writeCollapsed(value: boolean): void {
   }
 }
 
+function readSidebarWidth(): number {
+  try {
+    const value = Number(window.localStorage.getItem('eva.shell.sidebarWidth'));
+    return Number.isFinite(value) && value > 0 ? Math.min(360, Math.max(196, value)) : 232;
+  } catch {
+    return 232;
+  }
+}
+
+function writeSidebarWidth(value: number): void {
+  try {
+    window.localStorage.setItem('eva.shell.sidebarWidth', String(value));
+  } catch {
+    // The shell still works when localStorage is unavailable.
+  }
+}
+
+function readClosedGroups(): Set<string> {
+  try {
+    const value = JSON.parse(window.localStorage.getItem('eva.shell.closedGroups') ?? '[]');
+    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeClosedGroups(value: Set<string>): void {
+  try {
+    window.localStorage.setItem('eva.shell.closedGroups', JSON.stringify([...value]));
+  } catch {
+    // The shell still works when localStorage is unavailable.
+  }
+}
+
 export function App(): JSX.Element {
   const { state, dismiss } = useApp();
 
@@ -134,10 +168,33 @@ export function App(): JSX.Element {
 
 function DesktopShell(): JSX.Element {
   const { state, setNav, dismiss, selectWorkspace, clearMessages, startQuickChat,
-    openConversation, openThread, addWorkspace } = useApp();
+    openConversation, openThread, addWorkspace, deleteConversation } = useApp();
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  const [closedGroups, setClosedGroups] = useState<Set<string>>(readClosedGroups);
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => writeCollapsed(collapsed), [collapsed]);
+  useEffect(() => writeSidebarWidth(sidebarWidth), [sidebarWidth]);
+  useEffect(() => writeClosedGroups(closedGroups), [closedGroups]);
+
+  const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+    document.body.classList.add('panel-resizing');
+    const move = (moveEvent: PointerEvent) => {
+      setSidebarWidth(Math.min(360, Math.max(196, Math.round(startWidth + moveEvent.clientX - startX))));
+    };
+    const stop = () => {
+      document.body.classList.remove('panel-resizing');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey)) return;
@@ -166,10 +223,18 @@ function DesktopShell(): JSX.Element {
     return [...groups.values()];
   }, [state.workspaces, state.worktreeThreads, state.quickWorkspace, state.conversations]);
   const newTask = () => { if (!state.busy) { clearMessages(); setNav('chat'); } };
+  const mainRole = state.settings?.roles.main;
+  const modelProvider = mainRole ? state.providers.find((provider) => provider.id === mainRole.providerId) : undefined;
+  const activeModelLabel = mainRole
+    ? `${modelProvider?.label ? `${modelProvider.label} · ` : ''}${mainRole.model}`
+    : undefined;
 
   return (
     <>
-      <div className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}>
+      <div
+        className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}
+        style={collapsed ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}
+      >
         <aside className="sidebar" aria-label="Primary navigation">
           <div className="sidebar-brand">
             <button className="brand-button" onClick={() => setNav('chat')} aria-label="Eva home">
@@ -202,15 +267,45 @@ function DesktopShell(): JSX.Element {
               <div className="sidebar-section-head"><span>Recent chats</span></div>
               {state.conversations.length === 0 ? <div className="sidebar-empty">Your conversations appear here.</div> : null}
               {projectGroups.map((group) => (
-                <details className="recent-project" key={group.id} open>
-                  <summary><Icon name="folder" size={13} /><span className="truncate">{group.name}</span><span className="faint">{group.chats.length}</span></summary>
-                  {group.chats.map((conversation) => (
-                    <button key={conversation.id} className={`recent-item ${conversation.id === state.conversationId ? 'active' : ''}`}
-                      onClick={() => void openConversation(conversation.id)} title={conversation.title}>
-                      <Icon name="agent" size={13} /><span className="truncate">{conversation.title || 'Untitled chat'}</span>
-                      {state.runs[conversation.workspaceId]?.conversationId === conversation.id ? <StatusDot status="busy" /> : null}
-                    </button>
-                  ))}
+                <details
+                  className="recent-project"
+                  key={group.id}
+                  open={!closedGroups.has(group.id)}
+                  onToggle={(event) => {
+                    const open = event.currentTarget.open;
+                    setClosedGroups((prev) => {
+                      if (open === !prev.has(group.id)) return prev;
+                      const next = new Set(prev);
+                      if (open) next.delete(group.id);
+                      else next.add(group.id);
+                      return next;
+                    });
+                  }}
+                >
+                  <summary><Icon name="folder" size={13} /><span className="truncate">{group.name}</span><span className="recent-count">{group.chats.length}</span></summary>
+                  {group.chats.map((conversation) => {
+                    const label = conversation.title || 'Untitled chat';
+                    const busy = state.runs[conversation.workspaceId]?.conversationId === conversation.id;
+                    return (
+                      <div key={conversation.id} className="recent-row">
+                        <button className={`recent-item ${conversation.id === state.conversationId ? 'active' : ''}`}
+                          onClick={() => void openConversation(conversation.id)} title={conversation.title}>
+                          <Icon name="agent" size={13} /><span className="recent-title">{label}</span>
+                          {busy ? <StatusDot status="busy" /> : null}
+                        </button>
+                        <button className="recent-delete icon-button" disabled={busy}
+                          title={busy ? 'Stop the running task before deleting this chat' : 'Delete chat'}
+                          aria-label={`Delete ${label}`}
+                          onClick={() => {
+                            if (window.confirm(`Delete “${label}”? Its messages and task history are removed.`)) {
+                              void deleteConversation(conversation.id);
+                            }
+                          }}>
+                          <Icon name="trash" size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </details>
               ))}
             </section>
@@ -225,6 +320,21 @@ function DesktopShell(): JSX.Element {
             </div>
           </div>
         </aside>
+        {!collapsed ? (
+          <div
+            className="sidebar-resizer"
+            style={{ left: sidebarWidth - 3 }}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            tabIndex={0}
+            onPointerDown={startSidebarResize}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') setSidebarWidth((value) => Math.max(196, value - 16));
+              if (event.key === 'ArrowRight') setSidebarWidth((value) => Math.min(360, value + 16));
+            }}
+          />
+        ) : null}
         <main className="main">
           <header className="topbar">
             <span className="breadcrumb-current">{TITLES[state.nav]}</span>
@@ -244,6 +354,10 @@ function DesktopShell(): JSX.Element {
               </select>
               {workspace?.git.isRepository && !quickActive ? <span className="branch-label"><Icon name="git-branch" size={12} />{workspace.git.branch ?? 'detached'}</span> : null}
             </div>
+            <span className="topbar-model-pill" title={state.model ? `Selected for this task: ${state.model.model} (${state.model.reason})` : 'Active coding model'}>
+              <Icon name="spark" size={12} />
+              <span className="truncate">{activeModelLabel ?? 'No model'}</span>
+            </span>
             {state.approvals.length > 0 ? <button className="approval-jump" onClick={() => {
               const approval = state.approvals[0];
               if (approval) void openThread(approval.workspaceId);

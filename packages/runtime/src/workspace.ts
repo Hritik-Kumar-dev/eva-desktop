@@ -3,7 +3,7 @@
 
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { access, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { access, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -320,6 +320,51 @@ export class WorkspaceManager {
     this.workspaces.set(workspace.id, workspace);
     this.persist(workspace);
     return workspace;
+  }
+
+  /**
+   * Creates a new project folder at an absolute path, drops in a README,
+   * initialises git, and registers it as a workspace. The folder must be new
+   * or empty so an existing project is never overwritten.
+   */
+  async createProject(input: { path: string; name?: string; initGit?: boolean }): Promise<Workspace> {
+    if (!path.isAbsolute(input.path)) {
+      throw new EvaError('validation', 'New projects need an absolute path, for example /work/projects/my-app');
+    }
+    const target = path.resolve(input.path);
+    if (path.parse(target).root === target || target === os.homedir()) {
+      throw new EvaError('workspace_denied', 'Choose a project folder, not the filesystem root or your home directory');
+    }
+    if (isSensitivePath(target)) {
+      throw new EvaError('workspace_denied', 'That directory is protected');
+    }
+
+    try {
+      const info = await stat(target);
+      if (!info.isDirectory()) throw new EvaError('invalid_path', `Not a directory: ${target}`);
+      const entries = await readdir(target);
+      if (entries.length > 0) {
+        throw new EvaError('conflict', `Directory is not empty: ${target}`, {
+          hint: 'Pick a new folder name, or open the existing folder as a project instead.',
+        });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+
+    await mkdir(target, { recursive: true });
+    const name = input.name?.trim().slice(0, 120) || path.basename(target);
+    const readme = path.join(target, 'README.md');
+    if (!(await pathExists(readme))) {
+      await writeFile(readme, `# ${name}\n\nCreated with Eva.\n`, 'utf8');
+    }
+    if (input.initGit !== false) {
+      await execFileAsync('git', ['init', '-b', 'main'], { cwd: target, timeout: 30_000, windowsHide: true })
+        .catch(() => execFileAsync('git', ['init'], { cwd: target, timeout: 30_000, windowsHide: true })
+          .catch(() => undefined));
+    }
+
+    return this.add(target, name);
   }
 
   async inspect(id: string): Promise<Workspace> {

@@ -36,7 +36,8 @@ export type IconName =
   | 'terminal-output'
   | 'shield'
   | 'plug'
-  | 'spark';
+  | 'spark'
+  | 'trash';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   agent: (
@@ -119,6 +120,9 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   close: <path d="m6 6 12 12M18 6 6 18" />,
+  trash: (
+    <path d="M4 7h16M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M6.5 7l.8 11.5a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5L17.5 7M10 11v4.5M14 11v4.5" />
+  ),
   check: <path d="m5 12.5 4.2 4.2L19 7" />,
   alert: (
     <>

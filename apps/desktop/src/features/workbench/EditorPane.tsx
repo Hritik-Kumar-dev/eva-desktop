@@ -2,39 +2,26 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../../services/ipc.js';
 import { FileIcon } from './FileIcon.js';
 import { baseName } from './types.js';
+import { languageOf } from '../../syntax.js';
 
-const LANGUAGES: Record<string, string> = {
-  ts: 'TypeScript',
-  tsx: 'TypeScript React',
-  js: 'JavaScript',
-  jsx: 'JavaScript React',
-  mjs: 'JavaScript',
-  cjs: 'JavaScript',
-  json: 'JSON',
-  css: 'CSS',
-  scss: 'SCSS',
-  html: 'HTML',
-  md: 'Markdown',
-  mdx: 'Markdown',
-  py: 'Python',
-  rs: 'Rust',
-  go: 'Go',
-  java: 'Java',
-  c: 'C',
-  h: 'C header',
-  cpp: 'C++',
-  sh: 'Shell',
-  yml: 'YAML',
-  yaml: 'YAML',
-  toml: 'TOML',
-  sql: 'SQL',
+const MEDIA_KINDS: Record<string, 'image' | 'video' | 'audio'> = {
+  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', avif: 'image',
+  bmp: 'image', ico: 'image',
+  mp4: 'video', m4v: 'video', webm: 'video', ogv: 'video', mov: 'video',
+  mp3: 'audio', wav: 'audio', ogg: 'audio', m4a: 'audio', flac: 'audio', aac: 'audio',
 };
 
-function languageOf(path: string): string {
-  const name = baseName(path);
+function mediaKindOf(filePath: string): 'image' | 'video' | 'audio' | null {
+  const name = baseName(filePath);
   const dot = name.lastIndexOf('.');
-  if (dot === -1) return 'Plain text';
-  return LANGUAGES[name.slice(dot + 1).toLowerCase()] ?? 'Plain text';
+  if (dot === -1) return null;
+  return MEDIA_KINDS[name.slice(dot + 1).toLowerCase()] ?? null;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function errorMessage(reason: unknown): string {
@@ -60,6 +47,12 @@ export function EditorPane({
   const [loadError, setLoadError] = useState('');
   const [binary, setBinary] = useState(false);
   const [truncated, setTruncated] = useState(false);
+  const [media, setMedia] = useState<{
+    kind: 'image' | 'video' | 'audio';
+    mime: string;
+    size: number;
+    dataUrl: string;
+  } | null>(null);
   const gutterRef = useRef<HTMLPreElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -68,6 +61,27 @@ export function EditorPane({
     setError('');
     setLoadError('');
     try {
+      if (mediaKindOf(path)) {
+        const result = (await rpc('file.media', { workspaceId, path })) as {
+          kind: 'image' | 'video' | 'audio' | null;
+          mime: string | null;
+          size: number;
+          dataUrl: string | null;
+        };
+        setContent('');
+        setSaved('');
+        setBinary(false);
+        setTruncated(false);
+        if (result.kind && result.mime && result.dataUrl) {
+          setMedia({ kind: result.kind, mime: result.mime, size: result.size, dataUrl: result.dataUrl });
+        } else {
+          setMedia(null);
+          setLoadError('This file cannot be previewed here.');
+        }
+        onDirtyChange(false);
+        return;
+      }
+      setMedia(null);
       const result = (await rpc('file.read', { workspaceId, path })) as {
         content: string;
         binary?: boolean;
@@ -92,7 +106,7 @@ export function EditorPane({
   }, [load]);
 
   const dirty = content !== saved;
-  const readOnly = binary || truncated;
+  const readOnly = binary || truncated || media !== null;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -141,9 +155,10 @@ export function EditorPane({
             {dirty ? <span className="dirty-dot" title="Unsaved changes" /> : null}
           </div>
           <div className="wb-file-sub">
-            {languageOf(path)}
+            {media ? `${media.mime} · ${formatBytes(media.size)}` : languageOf(path)}
             {truncated ? ' · preview truncated, editing disabled' : ''}
             {binary ? ' · binary file' : ''}
+            {media ? ' · read-only preview' : ''}
           </div>
         </div>
         <span className="spacer" />
@@ -170,6 +185,19 @@ export function EditorPane({
         <div className="wb-message">
           <span>{loadError}</span>
           <button onClick={() => void load()}>Retry</button>
+        </div>
+      ) : media ? (
+        <div className="wb-media">
+          {media.kind === 'image' ? (
+            <img src={media.dataUrl} alt={baseName(path)} />
+          ) : media.kind === 'video' ? (
+            <video src={media.dataUrl} controls playsInline />
+          ) : (
+            <audio src={media.dataUrl} controls />
+          )}
+          <div className="wb-media-meta">
+            {media.mime} · {formatBytes(media.size)}
+          </div>
         </div>
       ) : binary ? (
         <div className="wb-message">This is a binary file and cannot be shown as text.</div>

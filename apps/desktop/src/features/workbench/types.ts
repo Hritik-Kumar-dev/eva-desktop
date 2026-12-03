@@ -16,13 +16,28 @@ export interface GitEntry {
   kind: GitEntryKind;
 }
 
+export interface GitFileStat {
+  additions: number;
+  deletions: number;
+}
+
 export interface GitStatus {
   branch: string;
   upstream?: string;
   ahead: number;
   behind: number;
   entries: GitEntry[];
+  stats?: { staged: Record<string, GitFileStat>; unstaged: Record<string, GitFileStat> };
   status?: string;
+}
+
+export function fileStatFor(
+  status: GitStatus | null | undefined,
+  path: string,
+  staged: boolean
+): GitFileStat | undefined {
+  return staged ? status?.stats?.staged[path] ?? status?.stats?.unstaged[path]
+    : status?.stats?.unstaged[path] ?? status?.stats?.staged[path];
 }
 
 export interface DiffResponse {

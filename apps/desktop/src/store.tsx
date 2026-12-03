@@ -71,6 +71,7 @@ interface Store {
   loadTask: (taskId: string) => Promise<void>;
   refreshTasks: () => Promise<void>;
   openConversation: (conversationId: string) => Promise<void>;
+  deleteConversation: (conversationId: string) => Promise<void>;
 }
 
 const StoreContext = createContext<Store | undefined>(undefined);
@@ -598,6 +599,32 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           if (!conversation) throw new Error('Conversation not found. Reopen the project to refresh its history.');
           await selectConversation(conversation.workspaceId, conversationId);
         } catch (error) { setError(error); }
+      },
+
+      deleteConversation: async (conversationId) => {
+        try {
+          await rpc('conversation.delete', { conversationId });
+          const current = stateRef.current;
+          const conversationViews = { ...current.conversationViews };
+          delete conversationViews[conversationId];
+          const wasOpen = current.conversationId === conversationId;
+          dispatch({
+            type: 'patch',
+            patch: {
+              conversations: current.conversations.filter((item) => item.id !== conversationId),
+              conversationViews,
+              notice: 'Chat deleted.',
+            },
+          });
+          if (wasOpen) {
+            const workspaceId = current.activeWorkspaceId;
+            if (workspaceId) await selectConversation(workspaceId, undefined, true);
+            else dispatch({ type: 'reset-conversation' });
+          }
+          void refreshTasks().catch(() => undefined);
+        } catch (error) {
+          setError(error);
+        }
       },
     }),
     [state, refreshProviders, refreshTasks]

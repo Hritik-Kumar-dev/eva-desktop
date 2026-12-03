@@ -263,6 +263,7 @@ export const paramsSchemas = {
   'conversation.messages': z
     .object({ conversationId: z.string(), limit: z.number().int().min(1).max(1000).optional() })
     .strict(),
+  'conversation.delete': z.object({ conversationId: z.string() }).strict(),
 
   'auth.begin': empty,
   'auth.complete': z.object({ url: z.string().min(1) }).strict(),
@@ -368,6 +369,12 @@ export const paramsSchemas = {
       workspaceId: z.string(),
       query: z.string().min(1).max(200),
       limit: z.number().int().min(1).max(200).optional(),
+    })
+    .strict(),
+  'file.media': z
+    .object({
+      workspaceId: z.string(),
+      path: z.string().min(1),
     })
     .strict(),
 

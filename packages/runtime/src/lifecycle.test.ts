@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { EvaRuntime } from './runtime.js';
@@ -62,6 +63,16 @@ describe('task lifecycle', () => {
     await expect(runtime.handle('chat.send', { workspaceId: workspace.id, conversationId: 'missing', content: 'Work' })).rejects.toMatchObject({ code: 'not_found' });
     expect(runtime.db.listConversations()).toHaveLength(0);
   });
+  test('deletes a chat, its messages, and clears it as the resumable conversation', async () => {
+    const conversation = runtime.db.createConversation(workspace.id, 'Delete me');
+    runtime.db.addMessage({ conversationId: conversation.id, role: 'user', content: 'hi' });
+    await runtime.handle('conversation.messages', { conversationId: conversation.id });
+    expect(await runtime.handle('conversation.delete', { conversationId: conversation.id })).toEqual({ ok: true });
+    expect(runtime.db.getConversation(conversation.id)).toBeUndefined();
+    expect(runtime.db.listMessages(conversation.id)).toHaveLength(0);
+    expect(await runtime.handle('conversation.resume', { workspaceId: workspace.id })).toEqual({ conversation: null });
+    await expect(runtime.handle('conversation.delete', { conversationId: conversation.id })).rejects.toMatchObject({ code: 'not_found' });
+  });
   test('restores the selected project conversation and tool context after restart', async () => {
     const older = runtime.db.createConversation(workspace.id, 'Resume me');
     runtime.db.createConversation(workspace.id, 'Newer chat');
@@ -81,6 +92,52 @@ describe('task lifecycle', () => {
     await runtime.shutdown();
     runtime = await EvaRuntime.create({ dataDir: root, secretStore: new MemorySecretStore() });
     expect(runtime.db.getTask(task.id)?.status).toBe('cancelled');
+  });
+});
+
+describe('project creation and media preview', () => {
+  test('creates, scaffolds and registers a project at an absolute path', async () => {
+    const target = path.join(root, 'projects', 'demo-app');
+    const created = await runtime.manager.createProject({ path: target, name: 'Demo App', initGit: false });
+    expect(created.name).toBe('Demo App');
+    expect(created.root).toBe(await realpath(target));
+    expect(await readFile(path.join(target, 'README.md'), 'utf8')).toContain('# Demo App');
+    expect(runtime.manager.get(created.id)?.root).toBe(created.root);
+    expect(runtime.db.getWorkspace(created.id)?.name).toBe('Demo App');
+  });
+  test('refuses to scaffold over a non-empty folder', async () => {
+    const target = path.join(root, 'projects', 'taken');
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, 'keep.txt'), 'user data');
+    await expect(runtime.manager.createProject({ path: target, initGit: false })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await readFile(path.join(target, 'keep.txt'), 'utf8')).toBe('user data');
+  });
+  test('reports per-file line counts in git status', async () => {
+    const file = path.join(workspace.root, 'counted.txt');
+    await writeFile(file, 'one\ntwo\n');
+    execFileSync('git', ['init', '-b', 'main'], { cwd: workspace.root });
+    execFileSync('git', ['-c', 'user.email=eva@example.test', '-c', 'user.name=Eva', 'add', '.'], { cwd: workspace.root });
+    execFileSync('git', ['-c', 'user.email=eva@example.test', '-c', 'user.name=Eva', 'commit', '-m', 'init'], { cwd: workspace.root });
+    await writeFile(file, 'one\nthree\nfour\n');
+    const status = await runtime.handle('git.status', { workspaceId: workspace.id }) as {
+      stats: { staged: Record<string, { additions: number; deletions: number }>;
+        unstaged: Record<string, { additions: number; deletions: number }> };
+    };
+    expect(status.stats.unstaged['counted.txt']).toEqual({ additions: 2, deletions: 1 });
+    expect(status.stats.staged['counted.txt']).toBeUndefined();
+  });
+  test('serves image previews and reports non-media files', async () => {
+    await writeFile(path.join(workspace.root, 'pixel.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+    await writeFile(path.join(workspace.root, 'notes.txt'), 'hello');
+    const image = await runtime.handle('file.media', { workspaceId: workspace.id, path: 'pixel.png' }) as {
+      kind: string | null; mime: string | null; dataUrl: string | null; size: number;
+    };
+    expect(image.kind).toBe('image');
+    expect(image.mime).toBe('image/png');
+    expect(image.dataUrl?.startsWith('data:image/png;base64,')).toBe(true);
+    expect(image.size).toBe(8);
+    const text = await runtime.handle('file.media', { workspaceId: workspace.id, path: 'notes.txt' }) as { kind: string | null };
+    expect(text.kind).toBeNull();
   });
 });
 

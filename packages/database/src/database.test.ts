@@ -71,6 +71,27 @@ describe('database', () => {
     db.close();
   });
 
+  test('deletes a conversation with its messages and tasks', () => {
+    const db = new EvaDatabase(':memory:');
+    db.upsertWorkspace(workspace());
+    const conversation = db.createConversation('w1', 'remove me');
+    const kept = db.createConversation('w1', 'keep me');
+    db.addMessage({ conversationId: conversation.id, role: 'user', content: 'y' });
+    const task = db.createTask({ conversationId: conversation.id, workspaceId: 'w1', goal: 'work' });
+    db.saveContext(conversation.id, [{ role: 'user', content: 'y' }]);
+
+    expect(db.deleteConversation(conversation.id)).toBe(true);
+    expect(db.getConversation(conversation.id)).toBeUndefined();
+    expect(db.listMessages(conversation.id)).toHaveLength(0);
+    expect(db.getTask(task.id)).toBeUndefined();
+
+    expect(db.loadContext(conversation.id)).toBeUndefined();
+    expect(db.listConversations()).toHaveLength(1);
+    expect(db.listConversations()[0]?.id).toBe(kept.id);
+    expect(db.deleteConversation(conversation.id)).toBe(false);
+    db.close();
+  });
+
   test('tracks task lifecycle and events', () => {
     const db = new EvaDatabase(':memory:');
     db.upsertWorkspace(workspace());

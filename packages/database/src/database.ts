@@ -248,6 +248,11 @@ export class EvaDatabase {
     this.db.query('UPDATE conversations SET updated_at = ? WHERE id = ?').run(Date.now(), id);
   }
 
+  /** Removes a conversation; messages, tasks and saved context cascade with it. */
+  deleteConversation(id: string): boolean {
+    return this.db.query('DELETE FROM conversations WHERE id = ?').run(id).changes > 0;
+  }
+
   addMessage(message: Omit<ChatMessageRecord, 'id' | 'createdAt'> & { id?: string }): ChatMessageRecord {
     const record: ChatMessageRecord = {
       id: message.id ?? randomUUID(),

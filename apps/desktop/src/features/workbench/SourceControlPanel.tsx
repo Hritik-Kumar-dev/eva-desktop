@@ -1,11 +1,23 @@
 import { useState } from 'react';
 import { Icon } from '../../components/Icon.js';
 import {
+  fileStatFor,
   statusColor,
   type GitEntry,
+  type GitFileStat,
   type GitStatus,
   type SelectedChange,
 } from './types.js';
+
+function FileCounts({ stat }: { stat?: GitFileStat }): JSX.Element | null {
+  if (!stat || (stat.additions === 0 && stat.deletions === 0)) return null;
+  return (
+    <span className="sc-stat" title={`${stat.additions} added, ${stat.deletions} removed`}>
+      <span className="add">+{stat.additions}</span>
+      <span className="del">−{stat.deletions}</span>
+    </span>
+  );
+}
 
 function isSelected(selected: SelectedChange | null, entry: GitEntry, staged: boolean): boolean {
   return Boolean(selected && selected.path === entry.path && selected.staged === staged);
@@ -124,6 +136,7 @@ export function SourceControlPanel({
                     {entry.kind}
                   </span>
                   <span className="sc-path">{entry.path}</span>
+                  <FileCounts stat={fileStatFor(status, entry.path, entry.staged && !entry.unstaged)} />
                   {entry.origPath ? <span className="sc-origin">← {entry.origPath}</span> : null}
                 </div>
               ))}
@@ -154,6 +167,7 @@ export function SourceControlPanel({
                     {entry.kind}
                   </span>
                   <span className="sc-path">{entry.path}</span>
+                  <FileCounts stat={fileStatFor(status, entry.path, true)} />
                   <button
                     className="sc-action"
                     title="Unstage file"
@@ -193,6 +207,7 @@ export function SourceControlPanel({
                     {entry.kind}
                   </span>
                   <span className="sc-path">{entry.path}</span>
+                  <FileCounts stat={fileStatFor(status, entry.path, false)} />
                   <button
                     className="sc-action"
                     title="Stage file"

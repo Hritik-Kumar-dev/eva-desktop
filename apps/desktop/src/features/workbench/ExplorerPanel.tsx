@@ -346,6 +346,9 @@ export function ExplorerPanel({
         <button className="icon-button" title="New file" onClick={() => openDialog('new-file', '.')}>
           <Icon name="plus" size={12} />
         </button>
+        <button className="icon-button" title="New folder" onClick={() => openDialog('new-dir', '.')}>
+          <Icon name="folder-open" size={12} />
+        </button>
         <button className="icon-button" title="Refresh" onClick={onChanged}>
           <Icon name="refresh" size={12} />
         </button>

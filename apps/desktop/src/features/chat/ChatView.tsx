@@ -1,11 +1,45 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../store.js';
-import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText } from '../../components.js';
+import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText, copyText, relativeTime } from '../../components.js';
 import { BrandMark, Icon } from '../../components/Icon.js';
 import { selectableChatModels } from '../../models.js';
 import { VoiceControls } from '../voice/VoiceControls.js';
 import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
+
+function readStoredNumber(key: string, fallback: number): number {
+  try {
+    const value = Number(window.localStorage.getItem(key));
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredBool(key: string, fallback: boolean): boolean {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === '1';
+  } catch {
+    return fallback;
+  }
+}
+
+function clampToolsWidth(value: number): number {
+  const ceiling = Math.max(320, Math.min(640, window.innerWidth * 0.6));
+  return Math.round(Math.min(ceiling, Math.max(320, value)));
+}
+
+const QUICK_SUGGESTIONS = ['Explain this codebase', 'Draft a plan for a new feature', 'Help me write a tricky regex'];
+const PROJECT_SUGGESTIONS = ['Find and fix a bug', 'Add tests for this project', 'Explain the architecture'];
+
+const AUTONOMY_OPTIONS = [
+  { value: 'balanced', label: 'Balanced', hint: 'Approve high-impact actions' },
+  { value: 'strict', label: 'Strict', hint: 'Approve every change' },
+  { value: 'trusted', label: 'Trusted', hint: 'Fewer prompts; force-push still asks' },
+  { value: 'full-access', label: 'Full access', hint: 'All tools, no approval prompts' },
+  { value: 'readonly', label: 'Read-only', hint: 'No changes allowed' },
+] as const;
 
 export function ChatView(): JSX.Element {
   const {
@@ -31,9 +65,45 @@ export function ChatView(): JSX.Element {
     const receive = (event: Event) => { const detail = (event as CustomEvent<{ key: string; text: string }>).detail; setDrafts((all) => ({ ...all, [detail.key]: detail.text })); };
     window.addEventListener('eva-voice-draft', receive); return () => window.removeEventListener('eva-voice-draft', receive);
   }, []);
-  const [showTools, setShowTools] = useState(true);
+  const [showTools, setShowTools] = useState(() => readStoredBool('eva.chat.toolsOpen', true));
+  const [toolsWidth, setToolsWidth] = useState(() => clampToolsWidth(readStoredNumber('eva.chat.toolsWidth', 420)));
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('eva.chat.toolsOpen', showTools ? '1' : '0');
+      window.localStorage.setItem('eva.chat.toolsWidth', String(toolsWidth));
+    } catch {
+      // Panel preferences are a convenience; the chat works without them.
+    }
+  }, [showTools, toolsWidth]);
+
+  useEffect(() => {
+    const onResize = () => setToolsWidth((value) => clampToolsWidth(value));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const startToolsResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = toolsWidth;
+    document.body.classList.add('panel-resizing');
+    const move = (moveEvent: PointerEvent) => {
+      setToolsWidth(clampToolsWidth(startWidth - (moveEvent.clientX - startX)));
+    };
+    const stop = () => {
+      document.body.classList.remove('panel-resizing');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
   const workspace =
     state.workspaces.find((item) => item.id === state.activeWorkspaceId) ??
     state.worktreeThreads.find((item) => item.id === state.activeWorkspaceId) ??
@@ -68,7 +138,7 @@ export function ChatView(): JSX.Element {
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = 'auto';
-    textarea.style.height = `${Math.min(220, Math.max(72, textarea.scrollHeight))}px`;
+    textarea.style.height = `${Math.min(248, Math.max(58, textarea.scrollHeight))}px`;
   }, [draft]);
 
   useEffect(() => {
@@ -131,10 +201,20 @@ export function ChatView(): JSX.Element {
     );
   }
 
+  const activeModelOption = modelOptions.find((option) => option.value === modelDraft);
+  const modelLabel = activeModelOption?.label ?? (modelOptions.length ? 'Choose model' : 'No model configured');
+  const autonomy = state.settings?.autonomy ?? 'balanced';
+  const autonomyOption = AUTONOMY_OPTIONS.find((option) => option.value === autonomy) ?? AUTONOMY_OPTIONS[0];
+
   return (
     <div className={`chat-workspace ${showTools ? 'with-tools' : ''}`}>
     <div className="chat">
-      {!showTools ? <button className="show-tools" onClick={() => setShowTools(true)}>Open browser, terminal & changes</button> : null}
+      {!showTools ? (
+        <button className="open-tools" onClick={() => setShowTools(true)} title="Open changes, browser and terminal">
+          <Icon name="panel" size={14} />
+          <span>Tools</span>
+        </button>
+      ) : null}
       <div className="chat-scroll" ref={scrollRef} onScroll={() => {
         const el = scrollRef.current;
         if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
@@ -145,7 +225,20 @@ export function ChatView(): JSX.Element {
               <BrandMark size="large" />
               <h1>{isQuick ? 'How can I help?' : 'What are we working on?'}</h1>
               <p>{isQuick ? 'Ask a question or work through an idea.' : <>Describe a task. Eva can read, edit, and run checks in <strong>{workspace.name}</strong>.</>}</p>
-
+              <div className="chat-suggestions">
+                {(isQuick ? QUICK_SUGGESTIONS : PROJECT_SUGGESTIONS).map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    className="chat-suggestion"
+                    onClick={() => {
+                      setDraft(suggestion);
+                      window.requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
 
@@ -165,6 +258,22 @@ export function ChatView(): JSX.Element {
                 </div>
                 <div className="message-body">
                   <RichText text={message.content} />
+                </div>
+                <div className="message-actions">
+                  <button
+                    className="message-action"
+                    title="Copy message"
+                    onClick={() => {
+                      void copyText(message.content).then(() => {
+                        setCopiedId(message.id);
+                        window.setTimeout(() => setCopiedId((id) => (id === message.id ? null : id)), 1600);
+                      }).catch(() => undefined);
+                    }}
+                  >
+                    <Icon name={copiedId === message.id ? 'check' : 'copy'} size={12} />
+                    {copiedId === message.id ? 'Copied' : 'Copy'}
+                  </button>
+                  <span className="message-time">{relativeTime(message.createdAt)}</span>
                 </div>
               </div>
             </article>
@@ -208,11 +317,17 @@ export function ChatView(): JSX.Element {
         {!mainRole ? <div className="composer-notice">Choose a coding model to send messages. <button onClick={() => setNav('settings')}>Configure provider</button></div> : null}
         {anotherRun ? <div className="composer-notice">A task is running in this project. <button onClick={() => void openThread(workspace.id)}>View running task</button></div> : null}
         {state.fileChanges.length > 0 ? <div className="composer-notice"><button onClick={() => setNav('changes')}><Icon name="diff" size={14} /> Review {state.fileChanges.length} file changes</button></div> : null}
-        <div className={`composer ${running ? 'is-running' : ''}`}>
-          <div className="composer-context">
-            <label className="composer-context-select" title="Active coding model">
+        <div className={`composer ${running ? 'is-running' : ''} ${draft.trim() ? 'has-content' : ''}`}>
+          <div className="composer-toolbar">
+            <label
+              className={`composer-chip ${running || savingModel || modelOptions.length === 0 ? 'is-disabled' : ''}`}
+              title={activeModelOption ? `Model: ${activeModelOption.label}` : 'Choose a coding model'}
+            >
               <Icon name="spark" size={13} />
+              <span className="composer-chip-text">{savingModel ? 'Switching model…' : modelLabel}</span>
+              <Icon name="chevron-down" size={11} />
               <select
+                className="composer-select"
                 value={modelOptions.some((option) => option.value === modelDraft) ? modelDraft : ''}
                 onChange={(event) => void chooseModel(event.target.value)}
                 disabled={running || savingModel || modelOptions.length === 0}
@@ -224,28 +339,36 @@ export function ChatView(): JSX.Element {
                 ))}
               </select>
             </label>
-            <span className="composer-divider" />
-            <label className="composer-context-select" title="Permission preset">
+            <span className="composer-sep" aria-hidden="true" />
+            <label
+              className={`composer-chip ${running ? 'is-disabled' : ''}`}
+              title={`Permissions: ${autonomyOption.label} — ${autonomyOption.hint}`}
+            >
               <Icon name="shield" size={13} />
+              <span className="composer-chip-text">{autonomyOption.label}</span>
+              <Icon name="chevron-down" size={11} />
               <select
-                value={state.settings?.autonomy ?? 'balanced'}
+                className="composer-select"
+                value={autonomy}
                 onChange={(event) => void updateSettings({ autonomy: event.target.value as 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access' }).catch((reason) => setError(String(reason)))}
                 disabled={running}
                 aria-label="Permission preset"
               >
-                <option value="balanced">Balanced</option>
-                <option value="strict">Strict</option>
-                <option value="trusted">Trusted</option>
-                <option value="full-access">Full access</option>
-                <option value="readonly">Read-only</option>
+                {AUTONOMY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
               </select>
             </label>
             <span className="spacer" />
-
+            <span className="composer-runtime" title="Commands and files stay on this machine">
+              <span className="composer-runtime-dot" aria-hidden="true" />
+              Local
+            </span>
           </div>
 
           <textarea
             ref={textareaRef}
+            className="composer-input"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -258,21 +381,30 @@ export function ChatView(): JSX.Element {
             disabled={running}
             rows={1}
             aria-label="Message Eva"
+            aria-keyshortcuts="Enter"
           />
 
           <div className="composer-bar">
-            <VoiceControls />
-            <span className="composer-hint">
-              <kbd>Enter</kbd> send <span className="hint-separator">·</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> new line
-            </span>
+            <div className="composer-bar-left">
+              <VoiceControls />
+              <span className="composer-shortcuts" aria-hidden="true">
+                <span className="composer-shortcut"><kbd>Enter</kbd> send</span>
+                <span className="composer-shortcut"><kbd>Shift</kbd><kbd>Enter</kbd> newline</span>
+              </span>
+            </div>
             <span className="spacer" />
             {running ? (
-              <button className="composer-stop" onClick={() => void cancel()}>
+              <button className="composer-stop" onClick={() => void cancel()} title="Stop the running task">
                 <Icon name="stop" size={13} />
                 Stop
               </button>
             ) : (
-              <button className="composer-send" onClick={() => void submit()} disabled={!draft.trim() || !mainRole || savingModel || Boolean(anotherRun)} title="Send message">
+              <button
+                className="composer-send"
+                onClick={() => void submit()}
+                disabled={!draft.trim() || !mainRole || savingModel || Boolean(anotherRun)}
+                title={!draft.trim() ? 'Type a message to send' : 'Send message (Enter)'}
+              >
                 <Icon name="send" size={14} />
                 Send
               </button>
@@ -281,7 +413,21 @@ export function ChatView(): JSX.Element {
         </div>
       </div>
     </div>
-    {showTools ? <WorkspaceTools key={workspace.id} workspaceId={workspace.id} onClose={() => setShowTools(false)} /> : null}
+    {showTools ? (
+      <div
+        className="chat-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize tools panel"
+        tabIndex={0}
+        onPointerDown={startToolsResize}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') setToolsWidth((value) => clampToolsWidth(value + 24));
+          if (event.key === 'ArrowRight') setToolsWidth((value) => clampToolsWidth(value - 24));
+        }}
+      />
+    ) : null}
+    {showTools ? <WorkspaceTools key={workspace.id} workspaceId={workspace.id} width={toolsWidth} onClose={() => setShowTools(false)} /> : null}
     </div>
   );
 }

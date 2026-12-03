@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../store.js';
 import { Empty, PageHeader } from '../../components.js';
 import { DiffViewer } from '../workbench/DiffViewer.js';
+import { diffStat, parseUnifiedDiff } from '../workbench/diff.js';
 import type { DiffMode, GitEntryKind } from '../workbench/types.js';
 
 const KIND_BY_OPERATION: Record<'create' | 'update' | 'delete', GitEntryKind> = {
@@ -35,10 +36,15 @@ function writeMode(mode: DiffMode): void {
 export function ChangesView(): JSX.Element {
   const { state, acceptFileChange, rejectFileChange } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [diffOpen, setDiffOpen] = useState(true);
   const [mode, setMode] = useState<DiffMode>(readMode);
   const changes = state.fileChanges;
   const current =
     changes.find((change) => change.id === selectedId) ?? changes[changes.length - 1] ?? null;
+  const stats = useMemo(
+    () => Object.fromEntries(changes.map((change) => [change.id, diffStat(parseUnifiedDiff(change.diff))])),
+    [changes]
+  );
 
   // A new task clears the list (or replaces it wholesale). Drop the old
   // selection and move to the newest change instead of keeping a stale index.
@@ -90,7 +96,10 @@ export function ChangesView(): JSX.Element {
               <button
                 key={change.id}
                 className={`list-item ${change.id === current.id ? 'active' : ''}`}
-                onClick={() => setSelectedId(change.id)}
+                onClick={() => {
+                  if (change.id === current.id) setDiffOpen((open) => !open);
+                  else { setSelectedId(change.id); setDiffOpen(true); }
+                }}
               >
                 <div className="grow">
                   <div className="name truncate">{change.path}</div>
@@ -98,13 +107,23 @@ export function ChangesView(): JSX.Element {
                     {change.operation} · {change.status}
                   </div>
                 </div>
+                <span className="change-stat">
+                  <span className="add">+{stats[change.id]?.additions ?? 0}</span>
+                  <span className="del">−{stats[change.id]?.deletions ?? 0}</span>
+                </span>
               </button>
             ))}
           </div>
         </div>
 
         <div className="card changes-diff">
-          <DiffViewer
+          {!diffOpen ? (
+            <div className="diff-collapsed">
+              <span>Diff hidden for <span className="mono">{current.path}</span></span>
+              <button onClick={() => setDiffOpen(true)}>Show diff</button>
+            </div>
+          ) : null}
+          {diffOpen ? <DiffViewer
             path={current.path}
             diffPath={current.path}
             staged={false}
@@ -135,7 +154,7 @@ export function ChangesView(): JSX.Element {
                 </button>
               </div>
             }
-          />
+          /> : null}
         </div>
       </div>
     </div>

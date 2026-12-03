@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { ApprovalView } from '@eva/shared';
 import type { ActivityItem } from './store.js';
 import { Icon, type IconName } from './components/Icon.js';
+import { highlightCode } from './syntax.js';
 
 export function StatusDot({ status }: { status: 'ok' | 'bad' | 'busy' | 'idle' }): JSX.Element {
   return <span className={`dot ${status === 'idle' ? '' : status}`} />;
@@ -85,52 +86,7 @@ export function Empty({
 /* Markdown and code                                                          */
 /* -------------------------------------------------------------------------- */
 
-const KEYWORDS = new Set([
-  'as', 'async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'default',
-  'delete', 'do', 'else', 'export', 'extends', 'false', 'finally', 'for', 'from', 'function',
-  'if', 'implements', 'import', 'in', 'instanceof', 'interface', 'let', 'new', 'null', 'of',
-  'private', 'protected', 'public', 'readonly', 'return', 'static', 'super', 'switch', 'this',
-  'throw', 'true', 'try', 'type', 'typeof', 'undefined', 'var', 'void', 'while', 'with', 'yield',
-  'def', 'elif', 'except', 'lambda', 'not', 'or', 'and', 'pass', 'raise', 'None', 'True', 'False',
-  'fn', 'mut', 'pub', 'struct', 'enum', 'impl', 'use', 'match', 'mod', 'crate', 'where',
-]);
-
-const HASH_COMMENT_LANGUAGES = new Set(['sh', 'bash', 'shell', 'py', 'python', 'yaml', 'yml', 'toml', 'ruby', 'rb']);
-
-function classifyToken(token: string, language: string): string {
-  if (token.startsWith('//') || token.startsWith('/*')) return 'tok-comment';
-  if (token.startsWith('#') && HASH_COMMENT_LANGUAGES.has(language)) return 'tok-comment';
-  if (token.startsWith('"') || token.startsWith("'") || token.startsWith('`')) return 'tok-string';
-  if (/^\d/.test(token)) return 'tok-number';
-  if (KEYWORDS.has(token)) return 'tok-keyword';
-  return '';
-}
-
-function highlightCode(code: string, language: string): React.ReactNode {
-  const lang = language.toLowerCase();
-  if (lang === 'diff' || /^diff --git /m.test(code)) {
-    return code.split('\n').map((line, index) => (
-      <span
-        key={index}
-        className={`code-line ${line.startsWith('+') ? 'line-add' : line.startsWith('-') ? 'line-del' : line.startsWith('@@') ? 'line-hunk' : ''}`}
-      >
-        {line || ' '}
-        {'\n'}
-      </span>
-    ));
-  }
-
-  const pattern =
-    /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b)/g;
-  const parts = code.split(pattern);
-  return parts.map((part, index) => {
-    if (!part) return null;
-    const tone = classifyToken(part, lang);
-    return tone ? <span key={index} className={tone}>{part}</span> : <React.Fragment key={index}>{part}</React.Fragment>;
-  });
-}
-
-function copyText(text: string): Promise<void> {
+export function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
   const textarea = document.createElement('textarea');
   textarea.value = text;

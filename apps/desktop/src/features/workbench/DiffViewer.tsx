@@ -3,6 +3,15 @@ import { rpc } from '../../services/ipc.js';
 import { canStageHunks, diffStat, hunkPatch, parseUnifiedDiff, splitHunk, type DiffLine } from './diff.js';
 import { FileIcon } from './FileIcon.js';
 import { baseName, type DiffMode, type GitEntryKind } from './types.js';
+import { highlightCode, languageOf } from '../../syntax.js';
+
+function readWrap(): boolean {
+  try {
+    return window.localStorage.getItem('eva.diff.wrap') === '1';
+  } catch {
+    return false;
+  }
+}
 
 const KIND_LABEL: Record<GitEntryKind, string> = {
   M: 'Modified',
@@ -81,6 +90,16 @@ export function DiffViewer({
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [busyHunk, setBusyHunk] = useState<number | null>(null);
   const [hunkError, setHunkError] = useState('');
+  const [wrap, setWrap] = useState(readWrap);
+  const language = useMemo(() => languageOf(path), [path]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('eva.diff.wrap', wrap ? '1' : '0');
+    } catch {
+      // Wrapping is a preference; the viewer works without persistence.
+    }
+  }, [wrap]);
 
   useEffect(() => {
     setCollapsed(new Set());
@@ -126,7 +145,7 @@ export function DiffViewer({
             <span className="diff-num">{line.newNo ?? ''}</span>
             <span className={`diff-code ${tone(line)}`}>
               <span className="diff-prefix">{prefix(line)}</span>
-              {line.text || ' '}
+              {line.text ? highlightCode(line.text, language) : ' '}
             </span>
           </div>
         ))}
@@ -143,25 +162,21 @@ export function DiffViewer({
           <div key={rowIndex} className={`diff-split-row ${row.modified ? 'modified' : ''}`}>
             <div className={`diff-half ${row.left ? '' : 'blank'}`}>
               <span className="diff-num">{row.left && row.left.type !== 'add' ? (row.left.oldNo ?? '') : ''}</span>
-              <span
-                className={`diff-code ${tone(row.left)} ${
+                              <span className={`diff-code ${tone(row.left)} ${
                   row.modified && row.left?.type === 'del' ? 'mod-del' : ''
-                }`}
-              >
-                <span className="diff-prefix">{prefix(row.left)}</span>
-                {row.left ? row.left.text || ' ' : ''}
-              </span>
+                }`}>
+                  <span className="diff-prefix">{prefix(row.left)}</span>
+                  {row.left?.text ? highlightCode(row.left.text, language) : ' '}
+                </span>
             </div>
             <div className={`diff-half ${row.right ? '' : 'blank'}`}>
               <span className="diff-num">{row.right && row.right.type !== 'del' ? (row.right.newNo ?? '') : ''}</span>
-              <span
-                className={`diff-code ${tone(row.right)} ${
+                              <span className={`diff-code ${tone(row.right)} ${
                   row.modified && row.right?.type === 'add' ? 'mod-add' : ''
-                }`}
-              >
-                <span className="diff-prefix">{prefix(row.right)}</span>
-                {row.right ? row.right.text || ' ' : ''}
-              </span>
+                }`}>
+                  <span className="diff-prefix">{prefix(row.right)}</span>
+                  {row.right?.text ? highlightCode(row.right.text, language) : ' '}
+                </span>
             </div>
           </div>
         ))}
@@ -188,6 +203,14 @@ export function DiffViewer({
             whole-file staging only
           </span>
         ) : null}
+        <button
+          className={`ghost wrap-toggle ${wrap ? 'active' : ''}`}
+          onClick={() => setWrap((value) => !value)}
+          aria-pressed={wrap}
+          title={wrap ? 'Disable word wrap' : 'Wrap long lines'}
+        >
+          Wrap
+        </button>
         {!lockMode ? <div className="segmented" role="group" aria-label="Diff layout">
           <button
             className={mode === 'inline' ? 'active' : ''}
@@ -230,7 +253,7 @@ export function DiffViewer({
               : 'No unstaged changes for this file. It may only have staged edits.')}
         </div>
       ) : (
-        <div className="diff-scroll">
+        <div className={`diff-scroll ${wrap ? 'wrap' : ''}`}>
           {hunks.map((hunk, index) => {
             const isCollapsed = collapsed.has(index);
             const additions = hunk.lines.filter((line) => line.type === 'add').length;
