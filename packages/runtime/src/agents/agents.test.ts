@@ -1,0 +1,212 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createLineBuffer, EXTERNAL_AGENTS, agentDefinition } from './adapters.js';
+import { discoverAgents, resolveExecutable } from './discovery.js';
+import { AgentProcessManager, stripAnsi } from './process.js';
+
+const tempDirs: string[] = [];
+
+function tempDir(): string {
+  const dir = path.join(os.tmpdir(), `eva-agents-${randomUUID()}`);
+  fs.mkdirSync(dir, { recursive: true });
+  tempDirs.push(dir);
+  return dir;
+}
+
+function script(dir: string, name: string, body: string): string {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, 'utf8');
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('agent discovery', () => {
+  test('finds a user-local CLI and reads its real version output', async () => {
+    const home = tempDir();
+    const bin = path.join(home, '.local', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    const executable = script(bin, 'claude', 'if [ "$1" = "--version" ]; then echo "9.9.9 (test build)"; exit 0; fi\nexit 0');
+    fs.writeFileSync(path.join(home, '.claude.json'), '{}');
+
+    const agents = await discoverAgents({
+      home,
+      env: { PATH: bin, HOME: home },
+      versionTimeoutMs: 2_000,
+    });
+    const claude = agents.find((agent) => agent.id === 'claude-code');
+    expect(claude?.installed).toBe(true);
+    expect(claude?.executable).toBe(fs.realpathSync(executable));
+    expect(claude?.version).toBe('9.9.9 (test build)');
+    expect(claude?.authenticated).toBe(true);
+    expect(claude?.status).toBe('ready');
+  });
+
+  test('reports missing agents without throwing', async () => {
+    const home = tempDir();
+    fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+    const agents = await discoverAgents({ home, env: { PATH: '', HOME: home }, versionTimeoutMs: 1_000 });
+    const gemini = agents.find((agent) => agent.id === 'gemini-cli');
+    expect(gemini?.installed).toBe(false);
+    expect(gemini?.status).toBe('unavailable');
+    expect(gemini?.error).toContain('not found');
+    expect(agents[0]?.id).toBe('native');
+  });
+
+  test('uses a manual executable path and rejects a broken one', async () => {
+    const home = tempDir();
+    const bin = tempDir();
+    const executable = script(bin, 'my-codex', 'echo "0.0.1-custom"');
+    const agents = await discoverAgents({
+      home,
+      env: { PATH: '', HOME: home },
+      manual: { 'codex-cli': executable },
+      versionTimeoutMs: 2_000,
+    });
+    const codex = agents.find((agent) => agent.id === 'codex-cli');
+    expect(codex?.installed).toBe(true);
+    expect(codex?.version).toBe('0.0.1-custom');
+
+    const broken = await discoverAgents({
+      home,
+      env: { PATH: '', HOME: home },
+      manual: { 'codex-cli': path.join(bin, 'missing') },
+      versionTimeoutMs: 1_000,
+    });
+    expect(broken.find((agent) => agent.id === 'codex-cli')?.status).toBe('error');
+  });
+
+  test('does not resolve a non-executable file', async () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, 'claude'), 'not executable');
+    expect(await resolveExecutable('claude', [dir])).toBeUndefined();
+  });
+});
+
+describe('agent adapters', () => {
+  test('every external adapter has an id, executable and version probe', () => {
+    for (const adapter of EXTERNAL_AGENTS) {
+      expect(adapter.id.length).toBeGreaterThan(0);
+      expect(adapter.binaries.length).toBeGreaterThan(0);
+      expect(adapter.versionArgs.length).toBeGreaterThan(0);
+      expect(adapter.buildArgs({ prompt: 'hi' })).toContain('hi');
+    }
+  });
+
+  test('Claude stream-json is normalized and the session id is captured', () => {
+    const adapter = agentDefinition('claude-code')!;
+    const events = adapter.parseLine!(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'init',
+        session_id: 'session-123',
+        model: 'claude-test',
+      })
+    );
+    expect(events.some((event) => event.type === 'session' && event.id === 'session-123')).toBe(true);
+
+    const assistant = adapter.parseLine!(
+      JSON.stringify({
+        type: 'assistant',
+        session_id: 'session-123',
+        message: { content: [{ type: 'text', text: 'Working on it.' }, { type: 'tool_use', id: 'tool-1', name: 'Read', input: { path: 'a.ts' } }] },
+      })
+    );
+    expect(assistant).toContainEqual({ type: 'text', text: 'Working on it.' });
+    expect(assistant).toContainEqual({ type: 'tool_start', id: 'tool-1', name: 'Read', args: { path: 'a.ts' } });
+  });
+
+  test('Codex JSONL captures the thread id and agent message', () => {
+    const adapter = agentDefinition('codex-cli')!;
+    expect(adapter.parseLine!(JSON.stringify({ type: 'thread.started', thread_id: 'thread-9' }))).toContainEqual({
+      type: 'session',
+      id: 'thread-9',
+    });
+    expect(
+      adapter.parseLine!(
+        JSON.stringify({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'Done.' } })
+      )
+    ).toContainEqual({ type: 'text', text: 'Done.\n' });
+  });
+
+  test('line buffers preserve a trailing partial line', () => {
+    const lines: string[] = [];
+    const buffer = createLineBuffer((line) => lines.push(line));
+    buffer.push('{"a":1}\n{"b"');
+    expect(lines).toEqual(['{"a":1}']);
+    buffer.push(':2}\n');
+    expect(lines).toEqual(['{"a":1}', '{"b":2}']);
+    buffer.flush();
+  });
+
+  test('ANSI sequences are removed for chat output', () => {
+    expect(stripAnsi('\u001b[32mready\u001b[0m')).toBe('ready');
+  });
+});
+
+describe('agent process manager', () => {
+  test('streams stdout and stderr and captures the exit code', async () => {
+    const dir = tempDir();
+    const executable = script(dir, 'emit', 'echo "out:$1"\necho "err" >&2\nexit "$2"');
+    const manager = new AgentProcessManager();
+    let stdout = '';
+    let stderr = '';
+    const result = await manager.run({
+      executable,
+      args: ['hello', '3'],
+      cwd: dir,
+      signal: new AbortController().signal,
+      onStdout: (chunk) => (stdout += chunk),
+      onStderr: (chunk) => (stderr += chunk),
+      timeoutMs: 5_000,
+    });
+    expect(stdout).toContain('out:hello');
+    expect(stderr).toContain('err');
+    expect(result.code).toBe(3);
+    expect(result.aborted).toBe(false);
+    await manager.shutdown();
+  });
+
+  test('cancels a running process with a signal', async () => {
+    const dir = tempDir();
+    const executable = script(dir, 'slow', 'echo started\nsleep 10\necho finished');
+    const manager = new AgentProcessManager();
+    const controller = new AbortController();
+    const started = Date.now();
+    const run = manager.run({
+      executable,
+      args: [],
+      cwd: dir,
+      signal: controller.signal,
+      onStdout: () => undefined,
+      timeoutMs: 20_000,
+    });
+    setTimeout(() => controller.abort(), 100);
+    const result = await run;
+    expect(result.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(4_000);
+    await manager.shutdown();
+  });
+
+  test('opens a real PTY session and receives terminal output', async () => {
+    const dir = tempDir();
+    const manager = new AgentProcessManager();
+    let data = '';
+    const pty = manager.openPty({
+      executable: '/bin/sh',
+      args: ['-c', 'echo pty-ok'],
+      cwd: dir,
+      onData: (chunk) => (data += chunk),
+    });
+    const code = await pty.exited;
+    expect(code).toBe(0);
+    expect(data).toContain('pty-ok');
+    await manager.shutdown();
+  });
+});

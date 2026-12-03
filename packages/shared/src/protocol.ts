@@ -116,6 +116,44 @@ export const taskSchema = z.object({
     .optional(),
 });
 
+export const agentCapabilitySchema = z.enum([
+  'streaming',
+  'interactive',
+  'session_resume',
+  'structured_events',
+  'permissions',
+  'file_operations',
+  'cancellation',
+]);
+
+export const agentInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  kind: z.enum(['native', 'external']),
+  installed: z.boolean(),
+  status: z.enum(['ready', 'unavailable', 'unauthenticated', 'error']),
+  capabilities: z.array(agentCapabilitySchema),
+  executable: z.string().optional(),
+  version: z.string().optional(),
+  authenticated: z.boolean().nullable().optional(),
+  error: z.string().optional(),
+  configHint: z.string().optional(),
+  session: z.object({ active: z.number().int().min(0), lastUsedAt: z.number().optional() }).optional(),
+});
+
+export const agentSessionSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  conversationId: z.string(),
+  agentId: z.string(),
+  workingDir: z.string(),
+  externalSessionId: z.string().optional(),
+  status: z.enum(['running', 'completed', 'failed', 'cancelled']),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
 export const conversationSchema = z.object({
   id: z.string(),
   workspaceId: z.string(),
@@ -241,6 +279,7 @@ export const paramsSchemas = {
       autonomy: autonomySchema.optional(),
       model: z.string().min(1).optional(),
       providerId: z.string().optional(),
+      agentId: z.string().min(1).max(120).optional(),
     })
     .strict(),
   'chat.cancel': z.object({ taskId: z.string() }).strict(),
@@ -260,6 +299,11 @@ export const paramsSchemas = {
   'conversation.list': z
     .object({ workspaceId: z.string().optional(), limit: z.number().int().min(1).max(200).optional() })
     .strict(),
+
+  'agent.list': empty,
+  'agent.refresh': empty,
+  'agent.configure': z.object({ agentId: z.string().min(1).max(120), executable: z.string().max(4096).nullable() }).strict(),
+  'agent.sessions': z.object({ workspaceId: z.string().optional() }).strict(),
   'conversation.messages': z
     .object({ conversationId: z.string(), limit: z.number().int().min(1).max(1000).optional() })
     .strict(),
@@ -564,6 +608,8 @@ export const eventSchema = z.discriminatedUnion('type', [
 ]);
 
 export type ApprovalView = z.infer<typeof approvalViewSchema>;
+export type AgentInfo = z.infer<typeof agentInfoSchema>;
+export type AgentSessionRecord = z.infer<typeof agentSessionSchema>;
 export type EvaEvent = z.infer<typeof eventSchema>;
 export type ModelSelectedEvent = Extract<EvaEvent, { type: 'model.selected' }>;
 
@@ -607,3 +653,4 @@ export function parseParams<M extends ClientMethod>(
 }
 
 export type { ApprovalCategory, AuthState, AutonomyPreset, ModelRef, ModelRole, ProviderKind, TaskStatus };
+export type { AgentCapability, AgentKind, AgentStatus } from './types.js';

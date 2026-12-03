@@ -27,6 +27,7 @@ import {
   PROTOCOL_VERSION,
   parseParams,
   redactString,
+  type AgentInfo,
   type AutonomyPreset,
   type ClientMethod,
   type EvaEvent,
@@ -49,6 +50,16 @@ import { TerminalManager } from './terminal.js';
 import { BrowserManager } from './browser.js';
 import { McpManager } from './mcp.js';
 import { VoiceManager, voiceConfigSchema, type VoiceTarget } from './voice.js';
+import {
+  AgentProcessManager,
+  ExternalAgentRunner,
+  agentDefinition,
+  discoverAgents,
+  isKnownAgent,
+  validateManualExecutable,
+  type AgentDefinition,
+  type AgentOutputEvent,
+} from './agents/index.js';
 
 function computeUnifiedDiff(filePath: string, before: string | null, after: string | null): string {
   const tmp = os.tmpdir();
@@ -378,10 +389,14 @@ export class EvaRuntime {
   private readonly browser: BrowserManager;
   private readonly mcp: McpManager;
   private readonly voice: VoiceManager;
+  private readonly agentProcesses = new AgentProcessManager();
+  private readonly externalAgents: ExternalAgentRunner;
+  private agentCache?: { at: number; agents: AgentInfo[] };
 
   private constructor(options: RuntimeOptions) {
     this.dataDir = options.dataDir;
     this.terminals = new TerminalManager((event) => this.emit(event));
+    this.externalAgents = new ExternalAgentRunner(this.agentProcesses);
     this.browser = new BrowserManager(options.dataDir);
     this.db = options.database ?? new EvaDatabase(path.join(options.dataDir, 'eva.sqlite'));
     this.manager = new WorkspaceManager({
@@ -446,6 +461,9 @@ export class EvaRuntime {
     this.manager.hydrate();
     // A previous process cannot still own a task in this database.
     this.db.interruptRunningTasks();
+    for (const session of this.db.listAgentSessions(undefined, 1_000)) {
+      if (session.status === 'running') this.db.updateAgentSession(session.id, { status: 'failed' });
+    }
     await this.rebuildProviders();
     // Restoring a session must never block startup.
     this.authRestore = this.restoreAuth().catch(() => undefined);
@@ -802,6 +820,15 @@ export class EvaRuntime {
       }
       case 'conversation.list':
         return { conversations: this.db.listConversations(params.workspaceId, params.limit) };
+
+      case 'agent.list':
+        return { agents: await this.agentList(false) };
+      case 'agent.refresh':
+        return { agents: await this.agentList(true) };
+      case 'agent.configure':
+        return this.configureAgent(params.agentId, params.executable);
+      case 'agent.sessions':
+        return { sessions: this.db.listAgentSessions(params.workspaceId) };
       case 'conversation.messages': {
         const conversation = this.db.getConversation(params.conversationId);
         if (!conversation) throw new EvaError('not_found', 'Unknown conversation');
@@ -1250,6 +1277,7 @@ export class EvaRuntime {
           apiBaseUrl: this.apiBaseUrl,
           activeWorkspaceId: this.db.getPreference<string | null>('workspace.active', null),
           roles: this.db.getModelRoles(),
+          agentId: this.db.getPreference<string>('agent.default', 'native'),
           onboardingComplete: this.db.getPreference<boolean>('onboarding.complete', false),
         };
       case 'settings.set': {
@@ -1267,6 +1295,11 @@ export class EvaRuntime {
         }
         if (patch.onboardingComplete !== undefined) {
           this.db.setPreference('onboarding.complete', Boolean(patch.onboardingComplete));
+        }
+        if (patch.agentId !== undefined) {
+          const agentId = String(patch.agentId);
+          if (!isKnownAgent(agentId)) throw new EvaError('validation', 'Unknown agent');
+          this.db.setPreference('agent.default', agentId);
         }
         if (patch.apiBaseUrl !== undefined) {
           const url = String(patch.apiBaseUrl);
@@ -1353,10 +1386,26 @@ export class EvaRuntime {
     autonomy?: AutonomyPreset;
     model?: string;
     providerId?: string;
+    agentId?: string;
   }): Promise<{ taskId: string; conversationId: string }> {
     const workspace = this.manager.require(params.workspaceId);
     if ([...this.running.values()].some((task) => task.workspaceId === workspace.id)) {
       throw new EvaError('conflict', 'A task is already running in this workspace. Stop it or wait for it to finish.');
+    }
+    const agentId = params.agentId?.trim() || this.db.getPreference<string>('agent.default', 'native');
+    const definition = agentDefinition(agentId);
+    if (!definition) throw new EvaError('validation', 'Unknown agent');
+    let agentExecutable: string | undefined;
+    if (definition.kind === 'external') {
+      const info = (await this.agentList(false)).find((agent) => agent.id === definition.id);
+      if (!info?.installed || !info.executable) {
+        throw new EvaError(
+          'agent_unavailable',
+          `${definition.name} is not available. Configure its executable in Settings > Agents.`,
+          { hint: info?.error }
+        );
+      }
+      agentExecutable = info.executable;
     }
     const existing = params.conversationId ? this.db.getConversation(params.conversationId) : undefined;
     if (params.conversationId && !existing) throw new EvaError('not_found', 'Unknown conversation');
@@ -1394,19 +1443,282 @@ export class EvaRuntime {
       goal: task.goal,
     });
 
-    running.completion = this.runTask({
-      task,
-      workspace,
-      history,
-      content: params.content,
-      conversationId: conversation.id,
-      autonomy: params.autonomy ?? this.autonomy(),
-      controller,
-      ...(params.model ? { model: params.model } : {}),
-      ...(params.providerId ? { providerId: params.providerId } : {}),
-    });
+    running.completion =
+      definition.kind === 'external' && agentExecutable
+        ? this.runExternalTask({
+            task,
+            workspace,
+            history,
+            content: params.content,
+            conversationId: conversation.id,
+            definition,
+            executable: agentExecutable,
+            controller,
+          })
+        : this.runTask({
+            task,
+            workspace,
+            history,
+            content: params.content,
+            conversationId: conversation.id,
+            autonomy: params.autonomy ?? this.autonomy(),
+            controller,
+            ...(params.model ? { model: params.model } : {}),
+            ...(params.providerId ? { providerId: params.providerId } : {}),
+          });
 
     return { taskId: task.id, conversationId: conversation.id };
+  }
+
+  /* ------------------------------- agents ------------------------------- */
+
+  private manualAgentPaths(): Record<string, string> {
+    const raw = this.db.getPreference<unknown>('agents.manualPaths', {});
+    if (!raw || typeof raw !== 'object') return {};
+    const paths: Record<string, string> = {};
+    for (const [agentId, value] of Object.entries(raw)) {
+      if (isKnownAgent(agentId) && typeof value === 'string' && value.trim()) paths[agentId] = value.trim();
+    }
+    return paths;
+  }
+
+  private async agentList(force: boolean): Promise<AgentInfo[]> {
+    if (!force && this.agentCache && Date.now() - this.agentCache.at < 30_000) {
+      return this.agentCache.agents;
+    }
+    const discovered = await discoverAgents({ manual: this.manualAgentPaths() });
+    const sessions = this.db.listAgentSessions(undefined, 500);
+    const agents = discovered.map((agent) => {
+      const own = sessions.filter((session) => session.agentId === agent.id);
+      const active = own.filter((session) => session.status === 'running').length;
+      const lastUsedAt = own[0]?.updatedAt;
+      return {
+        ...agent,
+        session: { active, ...(lastUsedAt ? { lastUsedAt } : {}) },
+      };
+    });
+    this.agentCache = { at: Date.now(), agents };
+    return agents;
+  }
+
+  private async configureAgent(
+    agentId: string,
+    executable: string | null
+  ): Promise<{ agents: AgentInfo[] }> {
+    const definition = agentDefinition(agentId);
+    if (!definition) throw new EvaError('validation', 'Unknown agent');
+    if (definition.kind === 'native') {
+      throw new EvaError('validation', 'EVA Native uses EVA providers and has no CLI executable.');
+    }
+    const manual = this.manualAgentPaths();
+    if (!executable?.trim()) {
+      delete manual[agentId];
+    } else {
+      const checked = await validateManualExecutable(executable);
+      if (!checked.ok) throw new EvaError('validation', checked.message);
+      manual[agentId] = checked.path;
+    }
+    this.db.setPreference('agents.manualPaths', manual);
+    this.agentCache = undefined;
+    return { agents: await this.agentList(true) };
+  }
+
+  private async runExternalTask(input: {
+    task: TaskRecord;
+    workspace: Workspace;
+    history: LlmMessage[];
+    content: string;
+    conversationId: string;
+    definition: AgentDefinition;
+    executable: string;
+    controller: AbortController;
+  }): Promise<void> {
+    const { task, workspace, conversationId, definition, controller } = input;
+    const canResume = definition.capabilities.includes('session_resume');
+    const previous = canResume ? this.db.latestAgentSession(conversationId, definition.id) : undefined;
+    const resumeId = previous?.externalSessionId;
+    const session = this.db.createAgentSession({
+      workspaceId: workspace.id,
+      conversationId,
+      agentId: definition.id,
+      workingDir: workspace.root,
+    });
+    if (resumeId) this.db.updateAgentSession(session.id, { externalSessionId: resumeId });
+
+    let text = '';
+    let stderr = '';
+    let agentFailure: string | undefined;
+    const openTools = new Map<string, { name: string; startedAt: number }>();
+    const append = (chunk: string) => {
+      if (!chunk) return;
+      text += chunk;
+      this.emit({ type: 'assistant.delta', taskId: task.id, conversationId, text: chunk });
+    };
+    const handle = (event: AgentOutputEvent) => {
+      switch (event.type) {
+        case 'text':
+          append(event.text);
+          break;
+        case 'tool_start':
+          openTools.set(event.id, { name: event.name, startedAt: Date.now() });
+          this.emit({
+            type: 'tool.started',
+            taskId: task.id,
+            callId: event.id,
+            name: event.name,
+            category: 'external',
+            args: event.args ?? {},
+          });
+          break;
+        case 'tool_end': {
+          const tool = openTools.get(event.id);
+          openTools.delete(event.id);
+          const durationMs = Date.now() - (tool?.startedAt ?? Date.now());
+          if (event.ok) {
+            this.emit({
+              type: 'tool.completed',
+              taskId: task.id,
+              callId: event.id,
+              name: tool?.name ?? 'tool',
+              ok: true,
+              preview: event.preview,
+              durationMs,
+            });
+          } else {
+            this.emit({
+              type: 'tool.failed',
+              taskId: task.id,
+              callId: event.id,
+              name: tool?.name ?? 'tool',
+              code: 'agent_tool_failed',
+              message: event.preview || `${definition.name} reported a failed tool call.`,
+            });
+          }
+          break;
+        }
+        case 'notice':
+          this.db.addTaskEvent(task.id, 'agent.notice', { message: event.message });
+          this.emit({ type: 'task.progress', taskId: task.id, message: event.message });
+          break;
+        case 'error':
+          agentFailure = event.message;
+          this.db.addTaskEvent(task.id, 'agent.error', { message: event.message });
+          this.emit({ type: 'task.progress', taskId: task.id, message: event.message });
+          break;
+      }
+    };
+
+    const context = input.history
+      .filter((message) => message.content.trim())
+      .slice(-6)
+      .map((message) => `${message.role}: ${message.content.slice(0, 1200)}`)
+      .join('\n');
+    const prompt =
+      !resumeId && context
+        ? `Previous conversation from this EVA chat, for context only:\n${context}\n\nCurrent request:\n${input.content}`
+        : input.content;
+
+    try {
+      if (path.resolve(session.workingDir) !== path.resolve(workspace.root)) {
+        throw new EvaError('validation', 'The agent session working directory does not match the active project.');
+      }
+      const result = await this.externalAgents.run({
+        definition,
+        executable: input.executable,
+        prompt,
+        cwd: workspace.root,
+        signal: controller.signal,
+        ...(resumeId ? { sessionId: resumeId } : {}),
+        onEvent: handle,
+        onStderr: (chunk) => {
+          stderr = (stderr + chunk).slice(-4_000);
+        },
+      });
+
+      for (const [id, tool] of openTools) {
+        this.emit({
+          type: 'tool.failed',
+          taskId: task.id,
+          callId: id,
+          name: tool.name,
+          code: 'agent_exited',
+          message: 'The agent exited before reporting this tool result.',
+        });
+      }
+
+      if (result.aborted || controller.signal.aborted) {
+        this.db.updateTask(task.id, { status: 'cancelled', summary: 'Cancelled by the user' });
+        this.db.updateAgentSession(session.id, { status: 'cancelled' });
+        this.emit({ type: 'task.cancelled', taskId: task.id });
+        return;
+      }
+      if (result.timedOut) {
+        throw new EvaError('agent_timeout', `${definition.name} was stopped after running for too long.`);
+      }
+      if (result.code !== 0) {
+        throw new EvaError(
+          'agent_failed',
+          `${definition.name} exited with code ${result.code}${stderr.trim() ? `: ${redactString(stderr.trim()).slice(-1_200)}` : '.'}`
+        );
+      }
+      if (result.error || agentFailure) {
+        throw new EvaError(
+          'agent_failed',
+          redactString(result.error ?? agentFailure ?? `${definition.name} reported an error.`)
+        );
+      }
+
+      if (result.sessionId) this.db.updateAgentSession(session.id, { externalSessionId: result.sessionId });
+      const finalText = text.trim() || `${definition.name} finished without textual output.`;
+      const message = this.db.addMessage({ conversationId, role: 'assistant', content: finalText });
+      this.db.touchConversation(conversationId);
+      this.db.saveContext(conversationId, [
+        ...input.history,
+        { role: 'user', content: input.content },
+        { role: 'assistant', content: finalText },
+      ]);
+      const verification = {
+        required: true,
+        verified: false,
+        reason: `${definition.name} exited successfully. Review its changes; EVA did not execute a verification step.`,
+      };
+      this.db.updateTask(task.id, {
+        status: 'unverified',
+        summary: finalText.slice(0, 4_000),
+        verification,
+        completedAt: Date.now(),
+      });
+      this.db.updateAgentSession(session.id, { status: 'completed' });
+      this.emit({
+        type: 'assistant.message',
+        taskId: task.id,
+        conversationId,
+        messageId: message.id,
+        content: finalText,
+      });
+      this.emit({
+        type: 'task.completed',
+        taskId: task.id,
+        summary: finalText.slice(0, 4_000),
+        verification,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        this.db.updateTask(task.id, { status: 'cancelled', summary: 'Cancelled by the user' });
+        this.db.updateAgentSession(session.id, { status: 'cancelled' });
+        this.emit({ type: 'task.cancelled', taskId: task.id });
+        return;
+      }
+      const eva = EvaError.from(error);
+      log('error', 'external agent failed', { taskId: task.id, agentId: definition.id, code: eva.code });
+      this.db.updateTask(task.id, { status: 'failed', error: eva.message });
+      this.db.updateAgentSession(session.id, { status: 'failed' });
+      this.db.addTaskEvent(task.id, 'task.failed', eva.toJSON());
+      this.emit({ type: 'task.failed', taskId: task.id, code: eva.code, message: eva.message });
+    } finally {
+      this.running.delete(task.id);
+      this.approvals.cancelTask(task.id);
+    }
   }
 
   private async handleVoiceTranscript(target: VoiceTarget, text: string): Promise<void> {
@@ -1922,7 +2234,13 @@ export class EvaRuntime {
     for (const task of tasks) task.controller.abort();
     this.approvals.cancelAll();
     await Promise.allSettled([...tasks.map((task) => task.completion), this.authRestore]);
-    await Promise.allSettled([this.terminals.shutdown(), this.browser.shutdown(), this.mcp.shutdown(), this.voice.shutdown()]);
+    await Promise.allSettled([
+      this.terminals.shutdown(),
+      this.agentProcesses.shutdown(),
+      this.browser.shutdown(),
+      this.mcp.shutdown(),
+      this.voice.shutdown(),
+    ]);
     this.db.close();
   }
 }

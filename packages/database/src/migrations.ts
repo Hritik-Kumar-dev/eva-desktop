@@ -142,4 +142,23 @@ export const MIGRATIONS: Migration[] = [
       updated_at INTEGER NOT NULL
     );`,
   },
+  {
+    version: 4,
+    name: 'agent_sessions',
+    sql: `
+      CREATE TABLE agent_sessions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL,
+        working_dir TEXT NOT NULL,
+        external_session_id TEXT,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_agent_sessions_conversation ON agent_sessions(conversation_id, updated_at DESC);
+      CREATE INDEX idx_agent_sessions_workspace ON agent_sessions(workspace_id, updated_at DESC);
+    `,
+  },
 ];

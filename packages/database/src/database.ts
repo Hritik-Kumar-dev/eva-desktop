@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type {
+  AgentSessionRecord,
   ChatMessageRecord,
   ConversationRecord,
   ModelRoles,
@@ -97,6 +98,18 @@ function parseJson<T>(value: string | null, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+interface AgentSessionRow {
+  id: string;
+  workspace_id: string;
+  conversation_id: string;
+  agent_id: string;
+  working_dir: string;
+  external_session_id: string | null;
+  status: string;
+  created_at: number;
+  updated_at: number;
 }
 
 export class EvaDatabase {
@@ -662,6 +675,101 @@ export class EvaDatabase {
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`
       )
       .run(key, JSON.stringify(value));
+  }
+
+  /* ---------------------------- agent sessions -------------------------- */
+
+  createAgentSession(input: {
+    workspaceId: string;
+    conversationId: string;
+    agentId: string;
+    workingDir: string;
+  }): AgentSessionRecord {
+    const record: AgentSessionRecord = {
+      id: randomUUID(),
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId,
+      agentId: input.agentId,
+      workingDir: input.workingDir,
+      status: 'running',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.db
+      .query(
+        `INSERT INTO agent_sessions
+         (id, workspace_id, conversation_id, agent_id, working_dir, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.id,
+        record.workspaceId,
+        record.conversationId,
+        record.agentId,
+        record.workingDir,
+        record.status,
+        record.createdAt,
+        record.updatedAt
+      );
+    return record;
+  }
+
+  updateAgentSession(
+    id: string,
+    patch: { externalSessionId?: string; status?: AgentSessionRecord['status'] }
+  ): void {
+    const sets: string[] = ['updated_at = ?'];
+    const values: Array<string | number> = [Date.now()];
+    if (patch.externalSessionId !== undefined) {
+      sets.push('external_session_id = ?');
+      values.push(patch.externalSessionId);
+    }
+    if (patch.status !== undefined) {
+      sets.push('status = ?');
+      values.push(patch.status);
+    }
+    values.push(id);
+    this.db.query(`UPDATE agent_sessions SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+  }
+
+  getAgentSession(id: string): AgentSessionRecord | undefined {
+    const row = this.db.query('SELECT * FROM agent_sessions WHERE id = ?').get(id) as AgentSessionRow | null;
+    return row ? this.toAgentSession(row) : undefined;
+  }
+
+  /** Latest session for a conversation/agent, used to resume external sessions. */
+  latestAgentSession(conversationId: string, agentId: string): AgentSessionRecord | undefined {
+    const row = this.db
+      .query(
+        'SELECT * FROM agent_sessions WHERE conversation_id = ? AND agent_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1'
+      )
+      .get(conversationId, agentId) as AgentSessionRow | null;
+    return row ? this.toAgentSession(row) : undefined;
+  }
+
+  listAgentSessions(workspaceId?: string, limit = 100): AgentSessionRecord[] {
+    const rows = workspaceId
+      ? (this.db
+          .query('SELECT * FROM agent_sessions WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT ?')
+          .all(workspaceId, limit) as AgentSessionRow[])
+      : (this.db
+          .query('SELECT * FROM agent_sessions ORDER BY updated_at DESC LIMIT ?')
+          .all(limit) as AgentSessionRow[]);
+    return rows.map((row) => this.toAgentSession(row));
+  }
+
+  private toAgentSession(row: AgentSessionRow): AgentSessionRecord {
+    return {
+      id: row.id,
+      workspaceId: row.workspace_id,
+      conversationId: row.conversation_id,
+      agentId: row.agent_id,
+      workingDir: row.working_dir,
+      ...(row.external_session_id ? { externalSessionId: row.external_session_id } : {}),
+      status: row.status as AgentSessionRecord['status'],
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   }
 
   /* ------------------------ connected repositories ---------------------- */

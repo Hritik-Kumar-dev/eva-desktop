@@ -93,6 +93,19 @@ export interface ToolCallRecord {
   args: unknown;
 }
 
+export type AgentKind = 'native' | 'external';
+
+export type AgentCapability =
+  | 'streaming'
+  | 'interactive'
+  | 'session_resume'
+  | 'structured_events'
+  | 'permissions'
+  | 'file_operations'
+  | 'cancellation';
+
+export type AgentStatus = 'ready' | 'unavailable' | 'unauthenticated' | 'error';
+
 export interface SessionUser {
   id: string;
   login: string;
