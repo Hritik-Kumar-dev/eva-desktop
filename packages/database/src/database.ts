@@ -29,6 +29,7 @@ interface ConversationRow {
   id: string;
   workspace_id: string;
   title: string;
+  agent_id: string;
   created_at: number;
   updated_at: number;
 }
@@ -225,19 +226,20 @@ export class EvaDatabase {
 
   /* ---------------------------- conversations --------------------------- */
 
-  createConversation(workspaceId: string, title: string): ConversationRecord {
+  createConversation(workspaceId: string, title: string, agentId = 'native'): ConversationRecord {
     const record: ConversationRecord = {
       id: randomUUID(),
       workspaceId,
       title: title.slice(0, 120),
+      agentId,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
     this.db
       .query(
-        'INSERT INTO conversations (id, workspace_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+        'INSERT INTO conversations (id, workspace_id, title, agent_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
       )
-      .run(record.id, record.workspaceId, record.title, record.createdAt, record.updatedAt);
+      .run(record.id, record.workspaceId, record.title, record.agentId, record.createdAt, record.updatedAt);
     return record;
   }
 
@@ -259,6 +261,10 @@ export class EvaDatabase {
 
   touchConversation(id: string): void {
     this.db.query('UPDATE conversations SET updated_at = ? WHERE id = ?').run(Date.now(), id);
+  }
+
+  setConversationAgent(id: string, agentId: string): void {
+    this.db.query('UPDATE conversations SET agent_id = ? WHERE id = ?').run(agentId, id);
   }
 
   /** Removes a conversation; messages, tasks and saved context cascade with it. */
@@ -327,6 +333,7 @@ export class EvaDatabase {
     id: row.id,
     workspaceId: row.workspace_id,
     title: row.title,
+    agentId: row.agent_id || 'native',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });

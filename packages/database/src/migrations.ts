@@ -161,4 +161,9 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_agent_sessions_workspace ON agent_sessions(workspace_id, updated_at DESC);
     `,
   },
+  {
+    version: 5,
+    name: 'conversation_agent',
+    sql: `ALTER TABLE conversations ADD COLUMN agent_id TEXT NOT NULL DEFAULT 'native';`,
+  },
 ];

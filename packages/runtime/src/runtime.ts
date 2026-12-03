@@ -853,7 +853,18 @@ export class EvaRuntime {
         const conversation = this.db.getConversation(params.conversationId);
         if (!conversation) throw new EvaError('not_found', 'Unknown conversation');
         this.db.setPreference(`conversation.active.${conversation.workspaceId}`, conversation.id);
-        return { messages: this.db.listMessages(conversation.id, params.limit) };
+        return { conversation, messages: this.db.listMessages(conversation.id, params.limit) };
+      }
+      case 'conversation.setAgent': {
+        const conversation = this.db.getConversation(params.conversationId);
+        if (!conversation) throw new EvaError('not_found', 'Unknown conversation');
+        if (!isKnownAgent(params.agentId)) throw new EvaError('validation', 'Unknown agent');
+        const running = [...this.running.keys()].some(
+          (taskId) => this.db.getTask(taskId)?.conversationId === conversation.id
+        );
+        if (running) throw new EvaError('conflict', 'Stop the running task before changing this chat\'s agent.');
+        this.db.setConversationAgent(conversation.id, params.agentId);
+        return { conversation: { ...conversation, agentId: params.agentId } };
       }
       case 'conversation.delete': {
         const conversation = this.db.getConversation(params.conversationId);
@@ -1429,11 +1440,12 @@ export class EvaRuntime {
     }
     const existing = params.conversationId ? this.db.getConversation(params.conversationId) : undefined;
     if (params.conversationId && !existing) throw new EvaError('not_found', 'Unknown conversation');
-    const conversation = existing ?? this.db.createConversation(workspace.id, params.content.slice(0, 60));
+    const conversation = existing ?? this.db.createConversation(workspace.id, params.content.slice(0, 60), agentId);
 
     if (conversation.workspaceId !== workspace.id) {
       throw new EvaError('validation', 'That conversation belongs to a different workspace');
     }
+    if (conversation.agentId !== agentId) this.db.setConversationAgent(conversation.id, agentId);
 
     const history = this.db.loadContext<LlmMessage[]>(conversation.id)
       ?? this.db.listMessages(conversation.id, MAX_HISTORY_MESSAGES).flatMap((message) => {
@@ -1573,7 +1585,11 @@ export class EvaRuntime {
       throw new EvaError('validation', 'That conversation belongs to a different project');
     }
     conversation ??= this.db.listConversations(workspace.id, 1)[0]
-      ?? this.db.createConversation(workspace.id, `${definition.name} terminal`);
+      ?? this.db.createConversation(workspace.id, `${definition.name} terminal`, definition.id);
+    if (conversation.agentId !== definition.id) {
+      this.db.setConversationAgent(conversation.id, definition.id);
+      conversation = { ...conversation, agentId: definition.id };
+    }
 
     const existing = this.agentTerminals.existing(workspace.id, definition.id, conversation.id);
     if (existing) return existing;

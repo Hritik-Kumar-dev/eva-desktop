@@ -163,6 +163,65 @@ done
     }
   });
 
+  test('persists the agent used per conversation across a runtime restart', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-conversation-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(project);
+    fs.mkdirSync(bin);
+    const executable = path.join(bin, 'fake-claude');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-claude 1.0"; exit 0; fi
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
+exit 0
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+
+    let runtime = await EvaRuntime.create({
+      dataDir: path.join(root, 'data'),
+      secretStore: new MemorySecretStore(),
+    });
+    try {
+      const workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'claude-code', executable });
+      const sent = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        content: 'Use Claude',
+        agentId: 'claude-code',
+      })) as { taskId: string; conversationId: string };
+      await waitForTask(runtime, sent.taskId);
+      const loaded = (await runtime.handle('conversation.messages', {
+        conversationId: sent.conversationId,
+      })) as { conversation: { agentId: string } };
+      expect(loaded.conversation.agentId).toBe('claude-code');
+
+      const nativeConversation = runtime.db.createConversation(workspace.id, 'Native chat', 'native');
+      await runtime.shutdown();
+      runtime = await EvaRuntime.create({
+        dataDir: path.join(root, 'data'),
+        secretStore: new MemorySecretStore(),
+      });
+      expect(runtime.db.getConversation(sent.conversationId)?.agentId).toBe('claude-code');
+      expect(runtime.db.getConversation(nativeConversation.id)?.agentId).toBe('native');
+      const resumed = (await runtime.handle('conversation.resume', { workspaceId: workspace.id })) as {
+        conversation: { id: string };
+      };
+      expect(resumed.conversation.id).toBe(sent.conversationId);
+      const restored = (await runtime.handle('conversation.messages', {
+        conversationId: resumed.conversation.id,
+      })) as { conversation: { agentId: string } };
+      expect(restored.conversation.agentId).toBe('claude-code');
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   test('rejects an unavailable external agent before creating a task', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-missing-'));
     roots.push(root);

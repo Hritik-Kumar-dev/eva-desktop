@@ -158,6 +158,7 @@ export const conversationSchema = z.object({
   id: z.string(),
   workspaceId: z.string(),
   title: z.string(),
+  agentId: z.string().default('native'),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -324,6 +325,9 @@ export const paramsSchemas = {
   'agent.pty.close': z.object({ sessionId: z.string() }).strict(),
   'conversation.messages': z
     .object({ conversationId: z.string(), limit: z.number().int().min(1).max(1000).optional() })
+    .strict(),
+  'conversation.setAgent': z
+    .object({ conversationId: z.string(), agentId: z.string().min(1).max(120) })
     .strict(),
   'conversation.delete': z.object({ conversationId: z.string() }).strict(),
 

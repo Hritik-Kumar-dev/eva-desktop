@@ -60,6 +60,8 @@ export interface ConversationRecord {
   id: string;
   workspaceId: string;
   title: string;
+  /** Coding agent this conversation was last used with. */
+  agentId: string;
   createdAt: number;
   updatedAt: number;
 }
