@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { EvaDatabase } from '@eva/database';
 import { EvaRuntime } from '../runtime.js';
 import { MemorySecretStore } from '../secrets.js';
 import type { EvaEvent, Workspace } from '@eva/shared';
@@ -18,6 +19,19 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
     await Bun.sleep(50);
   }
   throw new Error(`timed out waiting for ${label}`);
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForExit(pid: number, label: string): Promise<void> {
+  await waitFor(() => !isAlive(pid), label);
 }
 
 async function waitForTask(runtime: EvaRuntime, taskId: string): Promise<void> {
@@ -221,6 +235,226 @@ exit 0
       await runtime.shutdown();
     }
   });
+
+  test('cancels a running external task and terminates its process tree', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-cancel-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    const bin = path.join(root, 'bin');
+    const pidFile = path.join(root, 'agent.pid');
+    const childFile = path.join(root, 'child.pid');
+    fs.mkdirSync(project);
+    fs.mkdirSync(bin);
+    const executable = path.join(bin, 'fake-claude');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-claude 1.0"; exit 0; fi
+echo $$ > "${pidFile}"
+sleep 60 &
+echo $! > "${childFile}"
+wait
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+
+    const runtime = await EvaRuntime.create({
+      dataDir: path.join(root, 'data'),
+      secretStore: new MemorySecretStore(),
+    });
+    try {
+      const workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'claude-code', executable });
+      const sent = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        content: 'Run until cancelled',
+        agentId: 'claude-code',
+      })) as { taskId: string; conversationId: string };
+      await waitFor(() => fs.existsSync(pidFile) && fs.existsSync(childFile), 'agent process start');
+      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      const childPid = Number(fs.readFileSync(childFile, 'utf8').trim());
+      expect(pid).toBeGreaterThan(0);
+      expect(childPid).toBeGreaterThan(0);
+
+      await runtime.handle('chat.cancel', { taskId: sent.taskId });
+      await waitForTask(runtime, sent.taskId);
+      expect(runtime.db.getTask(sent.taskId)?.status).toBe('cancelled');
+      expect(runtime.db.latestAgentSession(sent.conversationId, 'claude-code')?.status).toBe('cancelled');
+      await waitForExit(pid, 'agent process exit');
+      await waitForExit(childPid, 'agent child process exit');
+      expect(runtime.db.listMessages(sent.conversationId).filter((message) => message.role === 'assistant')).toHaveLength(0);
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 15_000);
+
+  test('resumes a persisted external session after a runtime restart', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-resume-restart-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(project);
+    fs.mkdirSync(bin);
+    const executable = path.join(bin, 'fake-claude');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-claude 1.0"; exit 0; fi
+case "$*" in
+  *"--resume fake-session"*)
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"resumed reply"}]}}'
+    ;;
+  *)
+    echo '{"type":"system","subtype":"init","session_id":"fake-session"}'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"first reply"}]}}'
+    ;;
+esac
+exit 0
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+    const dataDir = path.join(root, 'data');
+
+    let runtime = await EvaRuntime.create({ dataDir, secretStore: new MemorySecretStore() });
+    let workspace: Workspace;
+    let conversationId: string;
+    try {
+      workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'claude-code', executable });
+      const first = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        content: 'First turn',
+        agentId: 'claude-code',
+      })) as { taskId: string; conversationId: string };
+      await waitForTask(runtime, first.taskId);
+      conversationId = first.conversationId;
+      await runtime.shutdown();
+
+      runtime = await EvaRuntime.create({ dataDir, secretStore: new MemorySecretStore() });
+      const second = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        conversationId,
+        content: 'Second turn',
+        agentId: 'claude-code',
+      })) as { taskId: string };
+      await waitForTask(runtime, second.taskId);
+      const messages = runtime.db.listMessages(conversationId);
+      expect(messages.at(-1)?.content).toContain('resumed reply');
+      const sessions = runtime.db.listAgentSessions(workspace.id);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]?.externalSessionId).toBe('fake-session');
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 15_000);
+
+  test('cleans up a streaming agent process when the runtime shuts down', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-shutdown-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    const bin = path.join(root, 'bin');
+    const pidFile = path.join(root, 'agent.pid');
+    fs.mkdirSync(project);
+    fs.mkdirSync(bin);
+    const executable = path.join(bin, 'fake-claude');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-claude 1.0"; exit 0; fi
+echo $$ > "${pidFile}"
+sleep 60
+echo finished
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    const runtime = await EvaRuntime.create({ dataDir, secretStore: new MemorySecretStore() });
+    let taskId = '';
+    let sessionId = '';
+    try {
+      const workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'claude-code', executable });
+      const sent = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        content: 'Keep running',
+        agentId: 'claude-code',
+      })) as { taskId: string; conversationId: string };
+      taskId = sent.taskId;
+      await waitFor(() => fs.existsSync(pidFile), 'agent process start');
+      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      sessionId = runtime.db.latestAgentSession(sent.conversationId, 'claude-code')?.id ?? '';
+      expect(sessionId).not.toBe('');
+
+      await runtime.shutdown();
+      await waitForExit(pid, 'agent process exit on shutdown');
+
+      const db = new EvaDatabase(path.join(dataDir, 'eva.sqlite'));
+      try {
+        expect(db.getTask(taskId)?.status).toBe('cancelled');
+        expect(db.getAgentSession(sessionId)?.status).toBe('cancelled');
+      } finally {
+        db.close();
+      }
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 15_000);
+
+  test('cleans up an interactive PTY when the runtime shuts down', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-pty-shutdown-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    const pidFile = path.join(root, 'agent.pid');
+    fs.mkdirSync(project);
+    const executable = path.join(root, 'fake-claude');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-claude 1.0"; exit 0; fi
+echo $$ > "${pidFile}"
+sleep 60
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    const runtime = await EvaRuntime.create({ dataDir, secretStore: new MemorySecretStore() });
+    let sessionId = '';
+    try {
+      const workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'claude-code', executable });
+      const pty = (await runtime.handle('agent.pty.open', {
+        workspaceId: workspace.id,
+        agentId: 'claude-code',
+        cols: 80,
+        rows: 24,
+      })) as { id: string };
+      sessionId = pty.id;
+      await waitFor(() => fs.existsSync(pidFile), 'PTY process start');
+      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+
+      await runtime.shutdown();
+      await waitForExit(pid, 'PTY process exit on shutdown');
+
+      const db = new EvaDatabase(path.join(dataDir, 'eva.sqlite'));
+      try {
+        expect(db.getAgentSession(sessionId)?.status).toBe('cancelled');
+      } finally {
+        db.close();
+      }
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 15_000);
 
   test('rejects an unavailable external agent before creating a task', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-missing-'));

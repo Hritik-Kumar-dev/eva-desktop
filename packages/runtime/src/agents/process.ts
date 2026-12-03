@@ -215,9 +215,19 @@ export class AgentProcessManager {
       throw error;
     }
     this.ptys.set(id, { terminal, process: child });
-    const exited = child.exited.then((code) => {
+    const exited = child.exited.then(async (code) => {
       this.ptys.delete(id);
-      terminal.close();
+      // The PTY can report the child exit before its final buffered output is
+      // delivered. Give the read callback one turn, then flush a split UTF-8
+      // tail before closing and announcing the exit.
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      const tail = decoder.decode();
+      if (tail) options.onData(tail);
+      try {
+        terminal.close();
+      } catch {
+        // The terminal may already have been closed explicitly.
+      }
       options.onExit?.(code);
       return code;
     });
