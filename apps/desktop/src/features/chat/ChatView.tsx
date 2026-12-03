@@ -7,6 +7,7 @@ import { VoiceControls } from '../voice/VoiceControls.js';
 import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
 import { SelectMenu } from './SelectMenu.js';
+import { ConversationInspector } from './ConversationInspector.js';
 
 const AgentTerminalView = lazy(() =>
   import('./AgentTerminalView.js').then((module) => ({ default: module.AgentTerminalView }))
@@ -74,6 +75,7 @@ export function ChatView(): JSX.Element {
   const [showTools, setShowTools] = useState(() => readStoredBool('eva.chat.toolsOpen', true));
   const [toolsWidth, setToolsWidth] = useState(() => clampToolsWidth(readStoredNumber('eva.chat.toolsWidth', 420)));
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -189,6 +191,7 @@ export function ChatView(): JSX.Element {
   // continue against a different project or agent after switching.
   useEffect(() => {
     setTerminalOpen(false);
+    setInspectorOpen(false);
   }, [workspace?.id, selectedAgentId, state.conversationId]);
 
   useEffect(() => {
@@ -474,10 +477,26 @@ export function ChatView(): JSX.Element {
 
           <div className="composer-bar">
             <div className="composer-bar-left">
+              {state.conversationId ? (
+                <button
+                  className="composer-interactive"
+                  onClick={() => {
+                    setTerminalOpen(false);
+                    setInspectorOpen(true);
+                  }}
+                  title="Inspect persisted agent sessions and resume IDs"
+                >
+                  <Icon name="history" size={13} />
+                  Sessions
+                </button>
+              ) : null}
               {externalMode && agentInstalled && agentInteractive ? (
                 <button
                   className="composer-interactive"
-                  onClick={() => setTerminalOpen(true)}
+                  onClick={() => {
+                    setInspectorOpen(false);
+                    setTerminalOpen(true);
+                  }}
                   disabled={running || Boolean(anotherRun)}
                   title={`Open ${agentName} in a real terminal (its own TUI and shortcuts)`}
                 >
@@ -510,6 +529,13 @@ export function ChatView(): JSX.Element {
             )}
           </div>
         </div>
+        {inspectorOpen && state.conversationId ? (
+          <ConversationInspector
+            workspaceId={workspace.id}
+            conversationId={state.conversationId}
+            onClose={() => setInspectorOpen(false)}
+          />
+        ) : null}
         {terminalOpen && externalMode && agentInstalled && agentInteractive ? (
           <Suspense fallback={<div className="agent-terminal-loading"><span className="spinner small" /> Opening {agentName}…</div>}>
             <AgentTerminalView
