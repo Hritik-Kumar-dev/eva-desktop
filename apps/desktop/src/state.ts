@@ -1,4 +1,4 @@
-import type { ApprovalView, AuthState, ChatMessageRecord, ConversationRecord, EvaEvent, ProviderSummary, TaskRecord, Workspace } from '@eva/shared';
+import type { AgentInfo, ApprovalView, AuthState, ChatMessageRecord, ConversationRecord, EvaEvent, ProviderSummary, TaskRecord, Workspace } from '@eva/shared';
 import type { RuntimeStatus } from './services/ipc.js';
 import { isQuickChatWorkspace } from './workspaces.js';
 
@@ -51,6 +51,7 @@ export interface Settings {
   apiBaseUrl: string;
   activeWorkspaceId: string | null;
   roles: Record<string, { providerId: string; model: string }>;
+  agentId: string;
   onboardingComplete: boolean;
 }
 
@@ -75,6 +76,7 @@ export interface State {
   conversationViews: Record<string, ConversationView>;
   focusFile?: { workspaceId: string; path: string; nonce: number };
   providers: ProviderSummary[];
+  agents: AgentInfo[];
   settings?: Settings;
   tasks: TaskRecord[];
   activeTaskId?: string;
@@ -105,6 +107,7 @@ export const initialState: State = {
   taskConversations: {},
   conversationViews: {},
   providers: [],
+  agents: [],
   tasks: [],
   conversations: [],
   messages: [],

@@ -168,7 +168,7 @@ export function App(): JSX.Element {
 
 function DesktopShell(): JSX.Element {
   const { state, setNav, dismiss, selectWorkspace, clearMessages, startQuickChat,
-    openConversation, openThread, addWorkspace, deleteConversation } = useApp();
+    openConversation, openThread, deleteConversation } = useApp();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [closedGroups, setClosedGroups] = useState<Set<string>>(readClosedGroups);
@@ -207,8 +207,16 @@ function DesktopShell(): JSX.Element {
 
   const workspace = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])]
     .find((item) => item.id === state.activeWorkspaceId);
-  const quickActive = workspace?.id === state.quickWorkspace?.id;
   const isCodeView = state.nav === 'files' || state.nav === 'source-control';
+  const activeConversation = state.conversations.find((conversation) => conversation.id === state.conversationId);
+  const headerTitle =
+    state.nav === 'chat'
+      ? activeConversation?.title ?? (workspace ? 'New conversation' : 'Chat')
+      : TITLES[state.nav];
+  const activeAgentId = state.settings?.agentId ?? 'native';
+  const activeAgent = state.agents.find((agent) => agent.id === activeAgentId);
+  const agentName = activeAgent?.name ?? (activeAgentId === 'native' ? 'EVA Native' : 'Agent');
+  const headerStatus = state.busy ? 'Working' : state.status?.running ? 'Ready' : 'Offline';
   const primaryNav: Nav[] = ['chat', 'threads', 'browser', 'terminal', 'tasks', 'projects'];
   const projectGroups = useMemo(() => {
     const workspaces = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])];
@@ -223,11 +231,6 @@ function DesktopShell(): JSX.Element {
     return [...groups.values()];
   }, [state.workspaces, state.worktreeThreads, state.quickWorkspace, state.conversations]);
   const newTask = () => { if (!state.busy) { clearMessages(); setNav('chat'); } };
-  const mainRole = state.settings?.roles.main;
-  const modelProvider = mainRole ? state.providers.find((provider) => provider.id === mainRole.providerId) : undefined;
-  const activeModelLabel = mainRole
-    ? `${modelProvider?.label ? `${modelProvider.label} · ` : ''}${mainRole.model}`
-    : undefined;
 
   return (
     <>
@@ -337,38 +340,38 @@ function DesktopShell(): JSX.Element {
         ) : null}
         <main className="main">
           <header className="topbar">
-            <span className="breadcrumb-current">{TITLES[state.nav]}</span>
-            <span className="spacer" />
-            <div className="workspace-switcher">
-              <Icon name="folder" size={14} />
-              <select value={workspace?.id ?? ''} onChange={(event) => {
-                if (event.target.value === '__open') void addWorkspace();
-                else if (event.target.value === '__quick') void startQuickChat();
-                else if (event.target.value) void selectWorkspace(event.target.value);
-              }} aria-label="Active project">
-                {!workspace ? <option value="">Choose a project</option> : null}
-                <option value={state.quickWorkspace?.id ?? '__quick'}>No project</option>
-                {state.workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                {state.worktreeThreads.map((item) => <option key={item.id} value={item.id}>{item.name} · worktree</option>)}
-                <option value="__open">Open folder…</option>
-              </select>
-              {workspace?.git.isRepository && !quickActive ? <span className="branch-label"><Icon name="git-branch" size={12} />{workspace.git.branch ?? 'detached'}</span> : null}
+            <div className="topbar-heading">
+              <span className="breadcrumb-current">{headerTitle}</span>
+              {workspace && state.nav !== 'projects' ? (
+                <button
+                  className="topbar-project"
+                  onClick={() => setNav('projects')}
+                  title="Switch project"
+                >
+                  <Icon name="folder" size={12} />
+                  <span>{workspace.name}</span>
+                  {workspace.git.isRepository && workspace.git.hasUncommittedChanges ? (
+                    <span className="dirty-mark" aria-label="Uncommitted changes" />
+                  ) : null}
+                </button>
+              ) : null}
             </div>
-            <span className="topbar-model-pill" title={state.model ? `Selected for this task: ${state.model.model} (${state.model.reason})` : 'Active coding model'}>
-              <Icon name="spark" size={12} />
-              <span className="truncate">{activeModelLabel ?? 'No model'}</span>
+            <span className="spacer" />
+            <span className="topbar-agent" title={`Active agent: ${agentName}`}>
+              <Icon name="agent" size={13} />
+              <span className="topbar-agent-name">{agentName}</span>
+              <span className={`topbar-agent-kind ${activeAgent?.kind === 'external' ? 'is-external' : ''}`}>
+                {activeAgent?.kind === 'external' ? 'external' : 'native'}
+              </span>
+            </span>
+            <span className="topbar-status" title={`Runtime ${headerStatus.toLowerCase()}`}>
+              <span className={`topbar-status-dot ${state.busy ? 'is-busy' : state.status?.running ? 'is-ready' : 'is-offline'}`} />
+              {headerStatus}
             </span>
             {state.approvals.length > 0 ? <button className="approval-jump" onClick={() => {
               const approval = state.approvals[0];
               if (approval) void openThread(approval.workspaceId);
             }}>{state.approvals.length} awaiting approval</button> : null}
-            <button className="icon-button" onClick={() => setNav(isCodeView ? 'chat' : 'files')}
-              title={isCodeView ? 'Back to chat' : 'Browse files'} aria-label={isCodeView ? 'Back to chat' : 'Browse files'}>
-              <Icon name={isCodeView ? 'agent' : 'files'} size={16} />
-            </button>
-            <button className="icon-button" onClick={() => setPaletteOpen(true)} title="Search (Ctrl+K)" aria-label="Search and jump">
-              <Icon name="search" size={16} />
-            </button>
           </header>
           <div className={`content ${isCodeView ? 'workbench-content' : ''}`}>
             {state.nav === 'chat' ? <ChatView /> : null}

@@ -50,6 +50,8 @@ interface Store {
   removeThread: (workspaceId: string, deleteBranch?: boolean) => Promise<void>;
   refreshThreads: () => Promise<void>;
   refreshProviders: () => Promise<void>;
+  refreshAgents: (force?: boolean) => Promise<void>;
+  configureAgent: (agentId: string, executable: string | null) => Promise<void>;
   saveProvider: (input: {
     id?: string;
     kind: ProviderKind;
@@ -100,6 +102,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     dispatch({ type: 'patch', patch: { tasks: result.tasks } });
   }, []);
 
+  const refreshAgents = useCallback(async (force = false) => {
+    const result = await rpc(force ? 'agent.refresh' : 'agent.list');
+    dispatch({ type: 'patch', patch: { agents: result.agents } });
+  }, []);
+
   const bootstrap = useCallback(async () => {
     try {
       let status = await runtimeStatus();
@@ -108,7 +115,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         status = await runtimeStatus();
       }
       if (!status.running) throw new Error(status.detail || 'The local runtime could not start. Restart Eva.');
-      const [hello, workspaceList, providerList, taskList, conversationList, settings, auth, approvalList] =
+      const [hello, workspaceList, providerList, taskList, conversationList, settings, auth, approvalList, agentList] =
         await Promise.all([
           rpc('runtime.hello'),
           rpc('workspace.list'),
@@ -118,6 +125,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           rpc('settings.get'),
           rpc('auth.status'),
           rpc('approval.list'),
+          rpc('agent.list'),
         ]);
 
       const quickWorkspace = workspaceList.workspaces.find((workspace: Workspace) =>
@@ -159,6 +167,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           quickWorkspace,
           activeWorkspaceId,
           providers: providerList.providers,
+          agents: agentList.agents,
           tasks: taskList.tasks,
           conversations: conversationList.conversations,
           settings,
@@ -290,7 +299,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         dispatch({ type: 'user-message', content });
         try {
           const result = await rpc('chat.send', {
-            workspaceId, ...(current.conversationId ? { conversationId: current.conversationId } : {}), content,
+            workspaceId,
+            ...(current.conversationId ? { conversationId: current.conversationId } : {}),
+            content,
+            agentId: current.settings?.agentId ?? 'native',
           });
           // task.started owns task state; a late RPC reply must not overwrite a different chat.
           void refreshTasks().catch(() => undefined);
@@ -483,6 +495,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
       },
 
       refreshProviders,
+      refreshAgents,
+      configureAgent: async (agentId, executable) => {
+        const result = await rpc('agent.configure', { agentId, executable });
+        dispatch({ type: 'patch', patch: { agents: result.agents } });
+      },
 
       saveProvider: async (input) => {
         const provider = await rpc('provider.upsert', {

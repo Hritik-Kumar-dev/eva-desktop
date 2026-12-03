@@ -5,6 +5,7 @@ import { Field, PageHeader, Pill } from '../../components.js';
 import { VoiceSettings } from './VoiceSettings.js';
 import { McpSettings } from './McpSettings.js';
 import { ProviderForm } from './ProviderForm.js';
+import { AgentSettings } from './AgentSettings.js';
 import { selectableChatModels } from '../../models.js';
 
 export function SettingsView(): JSX.Element {
@@ -155,6 +156,8 @@ export function SettingsView(): JSX.Element {
           </div>
         </details>
       </div>
+
+      <AgentSettings />
 
       <div className="card">
         <div className="card-title">Model roles</div>

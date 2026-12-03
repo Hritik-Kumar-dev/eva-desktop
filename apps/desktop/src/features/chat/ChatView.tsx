@@ -6,6 +6,7 @@ import { selectableChatModels } from '../../models.js';
 import { VoiceControls } from '../voice/VoiceControls.js';
 import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
+import { SelectMenu } from './SelectMenu.js';
 
 function readStoredNumber(key: string, fallback: number): number {
   try {
@@ -114,6 +115,7 @@ export function ChatView(): JSX.Element {
   const messages = state.messages;
   const [error, setError] = useState('');
   const [savingModel, setSavingModel] = useState(false);
+  const [savingAgent, setSavingAgent] = useState(false);
   const workspaceRun = workspace ? state.runs[workspace.id] : undefined;
   const anotherRun = workspaceRun && workspaceRun.conversationId !== state.conversationId;
   const stickToBottom = useRef(true);
@@ -131,6 +133,48 @@ export function ChatView(): JSX.Element {
   const mainRole = state.settings?.roles.main;
   const activeModel = mainRole ? `${mainRole.providerId}::${mainRole.model}` : '';
   const [modelDraft, setModelDraft] = useState(activeModel);
+  const selectedAgentId = state.settings?.agentId ?? 'native';
+  const externalMode = selectedAgentId !== 'native';
+  const selectedAgent = state.agents.find((agent) => agent.id === selectedAgentId);
+  const agentName = selectedAgent?.name ?? (externalMode ? 'External agent' : 'EVA Native');
+  const agentInstalled = !externalMode || Boolean(selectedAgent?.installed);
+  const agentOptions = useMemo(
+    () =>
+      (state.agents.length
+        ? state.agents
+        : [
+            {
+              id: 'native',
+              name: 'EVA Native',
+              description: "EVA's built-in agent.",
+              kind: 'native' as const,
+              installed: true,
+              status: 'ready' as const,
+              capabilities: [],
+            },
+          ]
+      ).map((agent) => {
+        const external = agent.kind === 'external';
+        const stateLabel = !agent.installed
+          ? 'Not installed'
+          : agent.authenticated === true
+            ? 'configured'
+            : agent.authenticated === false
+              ? 'sign-in required'
+              : 'uses its own login';
+        return {
+          value: agent.id,
+          label: agent.name,
+          hint: external
+            ? [agent.version, stateLabel].filter(Boolean).join(' · ')
+            : 'Built into EVA · uses your model roles',
+          badge: external ? (agent.installed ? 'CLI' : 'Unavailable') : 'Native',
+          disabled: external && !agent.installed,
+          icon: 'agent' as const,
+        };
+      }),
+    [state.agents]
+  );
 
   useEffect(() => setModelDraft(activeModel), [activeModel]);
 
@@ -150,13 +194,26 @@ export function ChatView(): JSX.Element {
 
   const submit = async () => {
     const content = draft.trim();
-    if (!content || running || anotherRun || savingModel || !mainRole) return;
+    if (!content || running || anotherRun || savingModel || savingAgent) return;
+    if (!agentInstalled || (!externalMode && !mainRole)) return;
     if (!workspace) {
       void addWorkspace();
       return;
     }
     stickToBottom.current = true;
     if (await send(content)) setDraft('');
+  };
+
+  const chooseAgent = async (value: string) => {
+    setSavingAgent(true);
+    setError('');
+    try {
+      await updateSettings({ agentId: value });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSavingAgent(false);
+    }
   };
 
   const chooseModel = async (value: string) => {
@@ -253,8 +310,8 @@ export function ChatView(): JSX.Element {
               </div>
               <div className="message-content">
                 <div className="message-meta">
-                  <span className="message-author">{message.role === 'user' ? 'You' : 'Eva'}</span>
-                  {message.role === 'assistant' ? <span className="message-tag">agent</span> : null}
+                  <span className="message-author">{message.role === 'user' ? 'You' : agentName}</span>
+                  {message.role === 'assistant' ? <span className="message-tag">{externalMode ? 'external agent' : 'agent'}</span> : null}
                 </div>
                 <div className="message-body">
                   <RichText text={message.content} />
@@ -284,7 +341,7 @@ export function ChatView(): JSX.Element {
               <div className="message-avatar"><BrandMark size="small" /></div>
               <div className="message-content">
                 <div className="message-meta">
-                  <span className="message-author">Eva</span>
+                  <span className="message-author">{agentName}</span>
                   <span className="streaming-label"><span className="spinner small" /> working</span>
                 </div>
                 <div className="message-body">
@@ -314,51 +371,69 @@ export function ChatView(): JSX.Element {
 
       <div className="composer-wrap">
         {error ? <div className="composer-notice danger-text" role="alert">{error}</div> : null}
-        {!mainRole ? <div className="composer-notice">Choose a coding model to send messages. <button onClick={() => setNav('settings')}>Configure provider</button></div> : null}
+        {!externalMode && !mainRole ? <div className="composer-notice">Choose a coding model to send messages. <button onClick={() => setNav('settings')}>Configure provider</button></div> : null}
+        {!agentInstalled ? <div className="composer-notice">
+          <strong>{agentName}</strong> is not installed. <button onClick={() => setNav('settings')}>Configure the agent executable</button>
+        </div> : null}
         {anotherRun ? <div className="composer-notice">A task is running in this project. <button onClick={() => void openThread(workspace.id)}>View running task</button></div> : null}
         {state.fileChanges.length > 0 ? <div className="composer-notice"><button onClick={() => setNav('changes')}><Icon name="diff" size={14} /> Review {state.fileChanges.length} file changes</button></div> : null}
         <div className={`composer ${running ? 'is-running' : ''} ${draft.trim() ? 'has-content' : ''}`}>
           <div className="composer-toolbar">
-            <label
-              className={`composer-chip ${running || savingModel || modelOptions.length === 0 ? 'is-disabled' : ''}`}
-              title={activeModelOption ? `Model: ${activeModelOption.label}` : 'Choose a coding model'}
-            >
-              <Icon name="spark" size={13} />
-              <span className="composer-chip-text">{savingModel ? 'Switching model…' : modelLabel}</span>
-              <Icon name="chevron-down" size={11} />
-              <select
-                className="composer-select"
-                value={modelOptions.some((option) => option.value === modelDraft) ? modelDraft : ''}
-                onChange={(event) => void chooseModel(event.target.value)}
-                disabled={running || savingModel || modelOptions.length === 0}
-                aria-label="Active coding model"
-              >
-                <option value="" disabled>{modelOptions.length === 0 ? 'No model configured' : 'Choose model'}</option>
-                {modelOptions.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
+            <SelectMenu
+              className="composer-chip-agent"
+              label="Active agent"
+              icon="agent"
+              value={selectedAgentId}
+              options={agentOptions}
+              onChange={(value) => void chooseAgent(value)}
+              disabled={running || savingAgent}
+              placeholder={savingAgent ? 'Switching agent…' : agentName}
+              width={360}
+              title={selectedAgent?.description ?? 'Choose the coding agent for this chat'}
+            />
             <span className="composer-sep" aria-hidden="true" />
-            <label
-              className={`composer-chip ${running ? 'is-disabled' : ''}`}
-              title={`Permissions: ${autonomyOption.label} — ${autonomyOption.hint}`}
-            >
-              <Icon name="shield" size={13} />
-              <span className="composer-chip-text">{autonomyOption.label}</span>
-              <Icon name="chevron-down" size={11} />
-              <select
-                className="composer-select"
-                value={autonomy}
-                onChange={(event) => void updateSettings({ autonomy: event.target.value as 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access' }).catch((reason) => setError(String(reason)))}
-                disabled={running}
-                aria-label="Permission preset"
+            {externalMode ? (
+              <span
+                className="composer-chip is-static"
+                title={selectedAgent?.configHint ?? `${agentName} manages its own model and authentication.`}
               >
-                {AUTONOMY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
+                <Icon name="spark" size={13} />
+                <span className="composer-chip-text">Agent-managed model</span>
+              </span>
+            ) : (
+              <SelectMenu
+                label="Active coding model"
+                icon="spark"
+                value={modelDraft}
+                options={modelOptions.map((option) => ({ ...option }))}
+                onChange={(value) => void chooseModel(value)}
+                disabled={running || savingModel || modelOptions.length === 0}
+                placeholder={modelOptions.length === 0 ? 'No model configured' : 'Choose model'}
+                width={340}
+                title={activeModelOption ? `Model: ${activeModelOption.label}` : 'Choose a coding model'}
+              />
+            )}
+            <span className="composer-sep" aria-hidden="true" />
+            {externalMode ? (
+              <span
+                className="composer-chip is-static"
+                title={`${agentName} applies its own permission and approval policy. EVA does not grant it extra access.`}
+              >
+                <Icon name="shield" size={13} />
+                <span className="composer-chip-text">Agent-managed</span>
+              </span>
+            ) : (
+              <SelectMenu
+                label="Permission preset"
+                icon="shield"
+                value={autonomy}
+                options={AUTONOMY_OPTIONS.map((option) => ({ ...option }))}
+                onChange={(value) => void updateSettings({ autonomy: value as 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access' }).catch((reason) => setError(String(reason)))}
+                disabled={running}
+                width={300}
+                title={`Permissions: ${autonomyOption.label} — ${autonomyOption.hint}`}
+              />
+            )}
             <span className="spacer" />
             <span className="composer-runtime" title="Commands and files stay on this machine">
               <span className="composer-runtime-dot" aria-hidden="true" />
@@ -377,10 +452,10 @@ export function ChatView(): JSX.Element {
                 void submit();
               }
             }}
-            placeholder={running ? 'Eva is working. You can stop the task below…' : 'Describe a change, bug, or task…'}
+            placeholder={running ? `${agentName} is working. You can stop the task below…` : externalMode ? `Message ${agentName}…` : 'Describe a change, bug, or task…'}
             disabled={running}
             rows={1}
-            aria-label="Message Eva"
+            aria-label={`Message ${agentName}`}
             aria-keyshortcuts="Enter"
           />
 
@@ -402,8 +477,8 @@ export function ChatView(): JSX.Element {
               <button
                 className="composer-send"
                 onClick={() => void submit()}
-                disabled={!draft.trim() || !mainRole || savingModel || Boolean(anotherRun)}
-                title={!draft.trim() ? 'Type a message to send' : 'Send message (Enter)'}
+                disabled={!draft.trim() || savingModel || savingAgent || Boolean(anotherRun) || !agentInstalled || (!externalMode && !mainRole)}
+                title={!draft.trim() ? 'Type a message to send' : `Send to ${agentName} (Enter)`}
               >
                 <Icon name="send" size={14} />
                 Send
