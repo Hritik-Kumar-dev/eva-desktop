@@ -52,6 +52,7 @@ import { McpManager } from './mcp.js';
 import { VoiceManager, voiceConfigSchema, type VoiceTarget } from './voice.js';
 import {
   AgentProcessManager,
+  AgentTerminalManager,
   ExternalAgentRunner,
   agentDefinition,
   discoverAgents,
@@ -391,12 +392,22 @@ export class EvaRuntime {
   private readonly voice: VoiceManager;
   private readonly agentProcesses = new AgentProcessManager();
   private readonly externalAgents: ExternalAgentRunner;
+  private readonly agentTerminals: AgentTerminalManager;
   private agentCache?: { at: number; agents: AgentInfo[] };
 
   private constructor(options: RuntimeOptions) {
     this.dataDir = options.dataDir;
     this.terminals = new TerminalManager((event) => this.emit(event));
     this.externalAgents = new ExternalAgentRunner(this.agentProcesses);
+    this.agentTerminals = new AgentTerminalManager(
+      this.agentProcesses,
+      (event) => this.emit(event),
+      (sessionId, code, intentional) => {
+        this.db.updateAgentSession(sessionId, {
+          status: intentional ? 'cancelled' : code === 0 ? 'completed' : 'failed',
+        });
+      }
+    );
     this.browser = new BrowserManager(options.dataDir);
     this.db = options.database ?? new EvaDatabase(path.join(options.dataDir, 'eva.sqlite'));
     this.manager = new WorkspaceManager({
@@ -829,6 +840,15 @@ export class EvaRuntime {
         return this.configureAgent(params.agentId, params.executable);
       case 'agent.sessions':
         return { sessions: this.db.listAgentSessions(params.workspaceId) };
+      case 'agent.pty.open':
+        return this.openAgentTerminal(params);
+      case 'agent.pty.write':
+        return { ok: this.agentTerminals.write(params.sessionId, params.data) };
+      case 'agent.pty.resize':
+        return { ok: this.agentTerminals.resize(params.sessionId, params.cols, params.rows) };
+      case 'agent.pty.close':
+        this.agentTerminals.close(params.sessionId);
+        return { ok: true };
       case 'conversation.messages': {
         const conversation = this.db.getConversation(params.conversationId);
         if (!conversation) throw new EvaError('not_found', 'Unknown conversation');
@@ -1521,6 +1541,72 @@ export class EvaRuntime {
     this.db.setPreference('agents.manualPaths', manual);
     this.agentCache = undefined;
     return { agents: await this.agentList(true) };
+  }
+
+  private async openAgentTerminal(params: {
+    workspaceId: string;
+    agentId: string;
+    conversationId?: string;
+    cols?: number;
+    rows?: number;
+  }) {
+    const workspace = this.manager.require(params.workspaceId);
+    const definition = agentDefinition(params.agentId);
+    if (!definition || definition.kind !== 'external') {
+      throw new EvaError('validation', 'Only external coding agents can open a terminal session');
+    }
+    if (!definition.capabilities.includes('interactive')) {
+      throw new EvaError('not_implemented', `${definition.name} does not expose an interactive terminal in EVA`);
+    }
+    if ([...this.running.values()].some((task) => task.workspaceId === workspace.id)) {
+      throw new EvaError('conflict', 'Stop the running task before opening an agent terminal.');
+    }
+    const info = (await this.agentList(false)).find((agent) => agent.id === definition.id);
+    if (!info?.installed || !info.executable) {
+      throw new EvaError('agent_unavailable', `${definition.name} is not available. Configure its executable in Settings > Agents.`, {
+        hint: info?.error,
+      });
+    }
+
+    let conversation = params.conversationId ? this.db.getConversation(params.conversationId) : undefined;
+    if (conversation && conversation.workspaceId !== workspace.id) {
+      throw new EvaError('validation', 'That conversation belongs to a different project');
+    }
+    conversation ??= this.db.listConversations(workspace.id, 1)[0]
+      ?? this.db.createConversation(workspace.id, `${definition.name} terminal`);
+
+    const existing = this.agentTerminals.existing(workspace.id, definition.id, conversation.id);
+    if (existing) return existing;
+
+    const previous = definition.capabilities.includes('session_resume')
+      ? this.db.latestAgentSession(conversation.id, definition.id)
+      : undefined;
+    const resumeId = previous?.externalSessionId;
+    const session = this.db.createAgentSession({
+      workspaceId: workspace.id,
+      conversationId: conversation.id,
+      agentId: definition.id,
+      workingDir: workspace.root,
+    });
+    if (resumeId) this.db.updateAgentSession(session.id, { externalSessionId: resumeId });
+
+    try {
+      return this.agentTerminals.open({
+        id: session.id,
+        workspaceId: workspace.id,
+        cwd: workspace.root,
+        agentId: definition.id,
+        conversationId: conversation.id,
+        definition,
+        executable: info.executable,
+        ...(resumeId ? { resumeId } : {}),
+        ...(params.cols ? { cols: params.cols } : {}),
+        ...(params.rows ? { rows: params.rows } : {}),
+      });
+    } catch (error) {
+      this.db.updateAgentSession(session.id, { status: 'failed' });
+      throw new EvaError('agent_failed', `Could not start ${definition.name}: ${EvaError.from(error).message}`);
+    }
   }
 
   private async runExternalTask(input: {
@@ -2236,6 +2322,7 @@ export class EvaRuntime {
     await Promise.allSettled([...tasks.map((task) => task.completion), this.authRestore]);
     await Promise.allSettled([
       this.terminals.shutdown(),
+      this.agentTerminals.shutdown(),
       this.agentProcesses.shutdown(),
       this.browser.shutdown(),
       this.mcp.shutdown(),

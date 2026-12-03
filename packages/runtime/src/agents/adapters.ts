@@ -31,6 +31,8 @@ export interface AgentDefinition {
   configHint: string;
   /** Build the argv (after the executable) for one prompt. */
   buildArgs(input: { prompt: string; sessionId?: string }): string[];
+  /** Build the argv for the CLI's native interactive terminal UI. */
+  buildInteractiveArgs(input: { sessionId?: string }): string[];
   /** Parse one complete stdout line into normalized activity events. */
   parseLine?(line: string): AgentOutputEvent[];
 }
@@ -250,6 +252,7 @@ export const NATIVE_AGENT: AgentDefinition = {
   authEnv: [],
   configHint: 'Configured with EVA providers and model roles.',
   buildArgs: () => [],
+  buildInteractiveArgs: () => [],
 };
 
 export const EXTERNAL_AGENTS: AgentDefinition[] = [
@@ -261,6 +264,7 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     binaries: ['claude'],
     capabilities: [
       'streaming',
+      'interactive',
       'session_resume',
       'structured_events',
       'permissions',
@@ -272,6 +276,7 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     authEnv: ['ANTHROPIC_API_KEY'],
     configHint: 'Uses your Claude Code login (~/.claude.json) or ANTHROPIC_API_KEY.',
     buildArgs: claudeArgs,
+    buildInteractiveArgs: ({ sessionId }) => (sessionId ? ['--resume', sessionId] : []),
     parseLine: parseClaudeLine,
   },
   {
@@ -282,6 +287,7 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     binaries: ['codex'],
     capabilities: [
       'streaming',
+      'interactive',
       'session_resume',
       'structured_events',
       'permissions',
@@ -293,6 +299,7 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     authEnv: ['OPENAI_API_KEY'],
     configHint: 'Uses your Codex login (~/.codex/auth.json) or OPENAI_API_KEY.',
     buildArgs: codexArgs,
+    buildInteractiveArgs: ({ sessionId }) => (sessionId ? ['resume', sessionId] : []),
     parseLine: parseCodexLine,
   },
   {
@@ -301,12 +308,13 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     description: 'OpenCode CLI with its own provider credentials and agents.',
     kind: 'external',
     binaries: ['opencode'],
-    capabilities: ['streaming', 'permissions', 'file_operations', 'cancellation'],
+    capabilities: ['streaming', 'interactive', 'permissions', 'file_operations', 'cancellation'],
     versionArgs: ['--version'],
     configPaths: ['.local/share/opencode/auth.json', '.config/opencode/opencode.json'],
     authEnv: ['OPENCODE_API_KEY'],
     configHint: 'Uses your OpenCode auth (~/.local/share/opencode/auth.json).',
     buildArgs: ({ prompt }) => ['run', prompt],
+    buildInteractiveArgs: ({ sessionId }) => (sessionId ? ['--session', sessionId] : []),
   },
   {
     id: 'kiro-cli',
@@ -314,12 +322,13 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     description: 'Kiro CLI chat, using its existing agent profiles and model settings.',
     kind: 'external',
     binaries: ['kiro-cli'],
-    capabilities: ['streaming', 'permissions', 'file_operations', 'cancellation'],
+    capabilities: ['streaming', 'interactive', 'permissions', 'file_operations', 'cancellation'],
     versionArgs: ['--version'],
     configPaths: ['.kiro', '.aws/sso/cache'],
     authEnv: ['KIRO_API_KEY'],
     configHint: 'Uses your Kiro CLI configuration (~/.kiro).',
     buildArgs: ({ prompt }) => ['chat', '--no-interactive', prompt],
+    buildInteractiveArgs: ({ sessionId }) => (sessionId ? ['chat', '--resume-id', sessionId] : ['chat']),
   },
   {
     id: 'gemini-cli',
@@ -327,12 +336,13 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     description: 'Google Gemini CLI with its own OAuth login or API key.',
     kind: 'external',
     binaries: ['gemini'],
-    capabilities: ['streaming', 'permissions', 'file_operations', 'cancellation'],
+    capabilities: ['streaming', 'interactive', 'permissions', 'file_operations', 'cancellation'],
     versionArgs: ['--version'],
     configPaths: ['.gemini/oauth_creds.json', '.gemini/settings.json'],
     authEnv: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     configHint: 'Uses your Gemini CLI login (~/.gemini) or GEMINI_API_KEY.',
     buildArgs: ({ prompt }) => ['-p', prompt],
+    buildInteractiveArgs: () => [],
   },
   {
     id: 'aider',
@@ -340,12 +350,13 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     description: 'Aider pair programmer, using your Aider configuration and model.',
     kind: 'external',
     binaries: ['aider'],
-    capabilities: ['streaming', 'permissions', 'file_operations', 'cancellation'],
+    capabilities: ['streaming', 'interactive', 'permissions', 'file_operations', 'cancellation'],
     versionArgs: ['--version'],
     configPaths: ['.aider.conf.yml', '.aider.model.settings.yml'],
     authEnv: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY'],
     configHint: 'Uses your Aider config (~/.aider.conf.yml) and provider API keys.',
     buildArgs: ({ prompt }) => ['--message', prompt],
+    buildInteractiveArgs: () => [],
   },
 ];
 

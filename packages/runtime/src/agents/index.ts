@@ -25,3 +25,4 @@ export {
   type RunAgentProcessOptions,
 } from './process.js';
 export { ExternalAgentRunner, type ExternalAgentRunInput, type ExternalAgentRunResult } from './orchestrator.js';
+export { AgentTerminalManager, type AgentTerminalSnapshot } from './terminal.js';

@@ -99,6 +99,17 @@ describe('agent adapters', () => {
     }
   });
 
+  test('interactive adapters launch their own TUI and resume through CLI flags', () => {
+    for (const adapter of EXTERNAL_AGENTS) {
+      expect(adapter.capabilities).toContain('interactive');
+    }
+    expect(agentDefinition('claude-code')!.buildInteractiveArgs({ sessionId: 's1' })).toEqual(['--resume', 's1']);
+    expect(agentDefinition('codex-cli')!.buildInteractiveArgs({ sessionId: 's1' })).toEqual(['resume', 's1']);
+    expect(agentDefinition('opencode')!.buildInteractiveArgs({ sessionId: 's1' })).toEqual(['--session', 's1']);
+    expect(agentDefinition('kiro-cli')!.buildInteractiveArgs({ sessionId: 's1' })).toEqual(['chat', '--resume-id', 's1']);
+    expect(agentDefinition('aider')!.buildInteractiveArgs({})).toEqual([]);
+  });
+
   test('Claude stream-json is normalized and the session id is captured', () => {
     const adapter = agentDefinition('claude-code')!;
     const events = adapter.parseLine!(

@@ -4,13 +4,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { EvaRuntime } from '../runtime.js';
 import { MemorySecretStore } from '../secrets.js';
-import type { Workspace } from '@eva/shared';
+import type { EvaEvent, Workspace } from '@eva/shared';
 
 const roots: string[] = [];
 
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
+
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  for (let i = 0; i < 120; i++) {
+    if (check()) return;
+    await Bun.sleep(50);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
 
 async function waitForTask(runtime: EvaRuntime, taskId: string): Promise<void> {
   for (let i = 0; i < 120; i++) {
@@ -88,6 +96,68 @@ exit 0
       expect(invocations[0]).toContain('-p Do the thing');
       expect(invocations[1]).toContain('--resume fake-session');
       expect(runtime.db.listAgentSessions(workspace.id).length).toBe(2);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  test('opens a real PTY, exchanges input, and cleans the session up on close', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-pty-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    fs.mkdirSync(project);
+    const executable = path.join(root, 'fake-claude');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-claude 1.0"; exit 0; fi
+if [ "$1" = "--resume" ]; then echo "resuming:$2"; fi
+echo "ready"
+while IFS= read -r line; do
+  echo "reply:$line"
+done
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+    const events: EvaEvent[] = [];
+    const runtime = await EvaRuntime.create({
+      dataDir: path.join(root, 'data'),
+      secretStore: new MemorySecretStore(),
+      emit: (event) => events.push(event),
+    });
+    try {
+      const workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'claude-code', executable });
+      const pty = (await runtime.handle('agent.pty.open', {
+        workspaceId: workspace.id,
+        agentId: 'claude-code',
+        cols: 80,
+        rows: 24,
+      })) as { id: string; conversationId: string; sequence: number };
+
+      await waitFor(
+        () => events.some((event) => event.type === 'agent.pty.output' && event.sessionId === pty.id && event.data.includes('ready')),
+        'PTY banner'
+      );
+      await runtime.handle('agent.pty.write', { sessionId: pty.id, data: 'hello\n' });
+      await waitFor(
+        () => events.some((event) => event.type === 'agent.pty.output' && event.sessionId === pty.id && event.data.includes('reply:hello')),
+        'PTY reply'
+      );
+
+      const session = runtime.db.latestAgentSession(pty.conversationId, 'claude-code');
+      expect(session?.workingDir).toBe(project);
+      expect(session?.status).toBe('running');
+
+      await runtime.handle('agent.pty.close', { sessionId: pty.id });
+      await waitFor(
+        () => events.some((event) => event.type === 'agent.pty.exit' && event.sessionId === pty.id),
+        'PTY exit'
+      );
+      expect(runtime.db.getAgentSession(pty.id)?.status).toBe('cancelled');
     } finally {
       await runtime.shutdown();
     }

@@ -304,6 +304,24 @@ export const paramsSchemas = {
   'agent.refresh': empty,
   'agent.configure': z.object({ agentId: z.string().min(1).max(120), executable: z.string().max(4096).nullable() }).strict(),
   'agent.sessions': z.object({ workspaceId: z.string().optional() }).strict(),
+  'agent.pty.open': z
+    .object({
+      workspaceId: z.string(),
+      agentId: z.string().min(1).max(120),
+      conversationId: z.string().optional(),
+      cols: z.number().int().min(10).max(400).optional(),
+      rows: z.number().int().min(2).max(200).optional(),
+    })
+    .strict(),
+  'agent.pty.write': z.object({ sessionId: z.string(), data: z.string().max(100_000) }).strict(),
+  'agent.pty.resize': z
+    .object({
+      sessionId: z.string(),
+      cols: z.number().int().min(10).max(400),
+      rows: z.number().int().min(2).max(200),
+    })
+    .strict(),
+  'agent.pty.close': z.object({ sessionId: z.string() }).strict(),
   'conversation.messages': z
     .object({ conversationId: z.string(), limit: z.number().int().min(1).max(1000).optional() })
     .strict(),
@@ -502,6 +520,21 @@ export type ResponseFrame = z.infer<typeof responseSchema>;
 export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('terminal.output'), sessionId: z.string(), workspaceId: z.string(), data: z.string(), sequence: z.number() }),
   z.object({ type: z.literal('terminal.exit'), sessionId: z.string(), code: z.number() }),
+  z.object({
+    type: z.literal('agent.pty.output'),
+    sessionId: z.string(),
+    workspaceId: z.string(),
+    agentId: z.string(),
+    data: z.string(),
+    sequence: z.number(),
+  }),
+  z.object({
+    type: z.literal('agent.pty.exit'),
+    sessionId: z.string(),
+    workspaceId: z.string(),
+    agentId: z.string(),
+    code: z.number(),
+  }),
   z.object({ type: z.literal('runtime.ready'), version: z.string(), protocolVersion: z.number() }),
   z.object({ type: z.literal('runtime.error'), code: z.string(), message: z.string() }),
   z.object({ type: z.literal('workspace.updated'), workspace: workspaceSchema }),
