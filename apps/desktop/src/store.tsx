@@ -218,6 +218,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     let cancelled = false;
 
     void onEvaEvent((event) => {
+      // High-frequency PTY frames are consumed by the terminal view directly;
+      // replaying them through the app reducer would re-render the whole shell.
+      if (event.type === 'agent.pty.output') return;
       dispatch({ type: 'event', event });
       if (event.type === 'voice.transcript') {
         if (!event.sent) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../store.js';
 import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText, copyText, relativeTime } from '../../components.js';
 import { BrandMark, Icon } from '../../components/Icon.js';
@@ -7,6 +7,10 @@ import { VoiceControls } from '../voice/VoiceControls.js';
 import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
 import { SelectMenu } from './SelectMenu.js';
+
+const AgentTerminalView = lazy(() =>
+  import('./AgentTerminalView.js').then((module) => ({ default: module.AgentTerminalView }))
+);
 
 function readStoredNumber(key: string, fallback: number): number {
   try {
@@ -68,6 +72,7 @@ export function ChatView(): JSX.Element {
   }, []);
   const [showTools, setShowTools] = useState(() => readStoredBool('eva.chat.toolsOpen', true));
   const [toolsWidth, setToolsWidth] = useState(() => clampToolsWidth(readStoredNumber('eva.chat.toolsWidth', 420)));
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -138,6 +143,7 @@ export function ChatView(): JSX.Element {
   const selectedAgent = state.agents.find((agent) => agent.id === selectedAgentId);
   const agentName = selectedAgent?.name ?? (externalMode ? 'External agent' : 'EVA Native');
   const agentInstalled = !externalMode || Boolean(selectedAgent?.installed);
+  const agentInteractive = Boolean(selectedAgent?.capabilities.includes('interactive'));
   const agentOptions = useMemo(
     () =>
       (state.agents.length
@@ -177,6 +183,12 @@ export function ChatView(): JSX.Element {
   );
 
   useEffect(() => setModelDraft(activeModel), [activeModel]);
+
+  // A terminal belongs to one agent and conversation. Never let it silently
+  // continue against a different project or agent after switching.
+  useEffect(() => {
+    setTerminalOpen(false);
+  }, [workspace?.id, selectedAgentId, state.conversationId]);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -461,6 +473,17 @@ export function ChatView(): JSX.Element {
 
           <div className="composer-bar">
             <div className="composer-bar-left">
+              {externalMode && agentInstalled && agentInteractive ? (
+                <button
+                  className="composer-interactive"
+                  onClick={() => setTerminalOpen(true)}
+                  disabled={running || Boolean(anotherRun)}
+                  title={`Open ${agentName} in a real terminal (its own TUI and shortcuts)`}
+                >
+                  <Icon name="terminal" size={13} />
+                  Terminal
+                </button>
+              ) : null}
               <VoiceControls />
               <span className="composer-shortcuts" aria-hidden="true">
                 <span className="composer-shortcut"><kbd>Enter</kbd> send</span>
@@ -486,6 +509,19 @@ export function ChatView(): JSX.Element {
             )}
           </div>
         </div>
+        {terminalOpen && externalMode && agentInstalled && agentInteractive ? (
+          <Suspense fallback={<div className="agent-terminal-loading"><span className="spinner small" /> Opening {agentName}…</div>}>
+            <AgentTerminalView
+              key={`${workspace.id}:${selectedAgentId}:${state.conversationId ?? 'new'}`}
+              workspaceId={workspace.id}
+              workspaceName={workspace.name}
+              agentId={selectedAgentId}
+              agentName={agentName}
+              {...(state.conversationId ? { conversationId: state.conversationId } : {})}
+              onClose={() => setTerminalOpen(false)}
+            />
+          </Suspense>
+        ) : null}
       </div>
     </div>
     {showTools ? (
