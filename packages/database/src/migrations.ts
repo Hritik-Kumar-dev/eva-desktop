@@ -166,4 +166,21 @@ export const MIGRATIONS: Migration[] = [
     name: 'conversation_agent',
     sql: `ALTER TABLE conversations ADD COLUMN agent_id TEXT NOT NULL DEFAULT 'native';`,
   },
+  {
+    version: 6,
+    name: 'conversation_agent_backfill',
+    sql: `
+      UPDATE conversations
+      SET agent_id = (
+        SELECT agent_sessions.agent_id
+        FROM agent_sessions
+        WHERE agent_sessions.conversation_id = conversations.id
+        ORDER BY agent_sessions.updated_at DESC, agent_sessions.rowid DESC
+        LIMIT 1
+      )
+      WHERE EXISTS (
+        SELECT 1 FROM agent_sessions WHERE agent_sessions.conversation_id = conversations.id
+      );
+    `,
+  },
 ];

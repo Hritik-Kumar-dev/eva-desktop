@@ -48,6 +48,29 @@ describe('database', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  test('backfills a conversation agent from its latest agent session', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'eva-db-agent-'));
+    const file = path.join(dir, 'eva.sqlite');
+    const first = new EvaDatabase(file);
+    first.upsertWorkspace(workspace());
+    const conversation = first.createConversation('w1', 'Claude chat', 'native');
+    first.createAgentSession({
+      workspaceId: 'w1',
+      conversationId: conversation.id,
+      agentId: 'claude-code',
+      workingDir: '/tmp/w1',
+    });
+    // Simulate an older database that already recorded the session before the
+    // per-conversation agent column was backfilled.
+    first.db.query('DELETE FROM schema_migrations WHERE version = 6').run();
+    first.close();
+
+    const second = new EvaDatabase(file);
+    expect(second.getConversation(conversation.id)?.agentId).toBe('claude-code');
+    second.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
   test('stores conversations and messages in order', () => {
     const db = new EvaDatabase(':memory:');
     db.upsertWorkspace(workspace());
