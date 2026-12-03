@@ -352,6 +352,68 @@ exit 0
     }
   }, 15_000);
 
+  test('resumes a persisted Codex session after a runtime restart', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-codex-resume-restart-'));
+    roots.push(root);
+    const project = path.join(root, 'project');
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(project);
+    fs.mkdirSync(bin);
+    const executable = path.join(bin, 'fake-codex');
+    fs.writeFileSync(
+      executable,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-codex 1.0"; exit 0; fi
+case "$*" in
+  *"resume fake-codex-thread"*)
+    echo '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"codex resumed"}}'
+    ;;
+  *)
+    echo '{"type":"thread.started","thread_id":"fake-codex-thread"}'
+    echo '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"codex first"}}'
+    ;;
+esac
+exit 0
+`,
+      'utf8'
+    );
+    fs.chmodSync(executable, 0o755);
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    let runtime = await EvaRuntime.create({ dataDir, secretStore: new MemorySecretStore() });
+    let workspace: Workspace;
+    let conversationId: string;
+    try {
+      workspace = (await runtime.handle('workspace.add', { path: project })) as Workspace;
+      await runtime.handle('agent.configure', { agentId: 'codex-cli', executable });
+      const first = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        content: 'Codex first turn',
+        agentId: 'codex-cli',
+      })) as { taskId: string; conversationId: string };
+      await waitForTask(runtime, first.taskId);
+      conversationId = first.conversationId;
+      await runtime.shutdown();
+
+      runtime = await EvaRuntime.create({ dataDir, secretStore: new MemorySecretStore() });
+      const second = (await runtime.handle('chat.send', {
+        workspaceId: workspace.id,
+        conversationId,
+        content: 'Codex second turn',
+        agentId: 'codex-cli',
+      })) as { taskId: string };
+      await waitForTask(runtime, second.taskId);
+      const messages = runtime.db.listMessages(conversationId);
+      expect(messages.at(-1)?.content).toContain('codex resumed');
+      const sessions = runtime.db.listAgentSessions(workspace.id);
+      expect(sessions).toHaveLength(2);
+      expect(sessions.some((session) => session.externalSessionId === 'fake-codex-thread')).toBe(true);
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 15_000);
+
   test('cleans up a streaming agent process when the runtime shuts down', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-agent-shutdown-'));
     roots.push(root);

@@ -205,6 +205,29 @@ describe('agent process manager', () => {
     await manager.shutdown();
   });
 
+  test('falls back to SIGKILL when an agent ignores SIGTERM', async () => {
+    const dir = tempDir();
+    const executable = script(dir, 'stubborn', "trap '' TERM\necho ready\nwhile :; do sleep 1; done");
+    const manager = new AgentProcessManager();
+    const controller = new AbortController();
+    const started = Date.now();
+    const run = manager.run({
+      executable,
+      args: [],
+      cwd: dir,
+      signal: controller.signal,
+      onStdout: () => undefined,
+      timeoutMs: 20_000,
+    });
+    setTimeout(() => controller.abort(), 100);
+    const result = await run;
+    const elapsed = Date.now() - started;
+    expect(result.aborted).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(1_800);
+    expect(elapsed).toBeLessThan(6_000);
+    await manager.shutdown();
+  }, 10_000);
+
   test('opens a real PTY session and receives terminal output', async () => {
     const dir = tempDir();
     const manager = new AgentProcessManager();
