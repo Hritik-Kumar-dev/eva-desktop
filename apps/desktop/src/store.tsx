@@ -65,6 +65,7 @@ interface Store {
   setRoles: (roles: Record<string, { providerId: string; model: string }>) => Promise<void>;
   removeProvider: (providerId: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
+  selectAgent: (agentId: string) => Promise<void>;
   beginAuth: () => Promise<void>;
   cancelAuth: () => void;
   logout: () => Promise<void>;
@@ -168,6 +169,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           activeWorkspaceId,
           providers: providerList.providers,
           agents: agentList.agents,
+          agentId: settings.agentId ?? 'native',
           tasks: taskList.tasks,
           conversations: conversationList.conversations,
           settings,
@@ -189,9 +191,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         : resumed?.conversation;
       if (firstConversation) {
         const conversation = firstConversation;
-        const messages = await rpc('conversation.messages', { conversationId: conversation.id });
+        const result = await rpc('conversation.messages', { conversationId: conversation.id });
         dispatch({ type: 'select-conversation', workspaceId: conversation.workspaceId,
-          conversationId: conversation.id, messages: messages.messages });
+          conversationId: conversation.id, messages: result.messages,
+          agentId: result.conversation?.agentId ?? conversation.agentId });
       }
     } catch (error) {
       dispatch({
@@ -263,9 +266,17 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
     const list = latest && !requestedConversationId && !run
       ? await rpc('conversation.resume', { workspaceId }) : undefined;
     const conversationId = requestedConversationId ?? run?.conversationId ?? list?.conversation?.id;
-    const result = conversationId ? await rpc('conversation.messages', { conversationId }) : { messages: [] };
+    const result = conversationId
+      ? await rpc('conversation.messages', { conversationId })
+      : { messages: [], conversation: undefined };
     if (version !== selectionVersion.current) return;
-    dispatch({ type: 'select-conversation', workspaceId, conversationId, messages: result.messages });
+    dispatch({
+      type: 'select-conversation',
+      workspaceId,
+      conversationId,
+      messages: result.messages,
+      agentId: result.conversation?.agentId ?? stateRef.current.settings?.agentId ?? 'native',
+    });
   };
 
   const store = useMemo<Store>(
@@ -305,7 +316,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
             workspaceId,
             ...(current.conversationId ? { conversationId: current.conversationId } : {}),
             content,
-            agentId: current.settings?.agentId ?? 'native',
+            agentId: current.agentId,
           });
           // task.started owns task state; a late RPC reply must not overwrite a different chat.
           void refreshTasks().catch(() => undefined);
@@ -546,7 +557,40 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
         await rpc('settings.set', { patch });
         dispatch({
           type: 'patch',
-          patch: { settings: { ...(stateRef.current.settings as Settings), ...patch } },
+          patch: {
+            settings: { ...(stateRef.current.settings as Settings), ...patch },
+            ...(patch.agentId && !stateRef.current.conversationId ? { agentId: patch.agentId } : {}),
+          },
+        });
+      },
+
+      selectAgent: async (agentId) => {
+        const current = stateRef.current;
+        if (current.conversationId) {
+          const result = await rpc('conversation.setAgent', {
+            conversationId: current.conversationId,
+            agentId,
+          });
+          const latest = stateRef.current;
+          if (latest.conversationId !== current.conversationId) return;
+          dispatch({
+            type: 'patch',
+            patch: {
+              agentId,
+              conversations: latest.conversations.map((conversation) =>
+                conversation.id === current.conversationId ? result.conversation : conversation
+              ),
+            },
+          });
+          return;
+        }
+        await rpc('settings.set', { patch: { agentId } });
+        dispatch({
+          type: 'patch',
+          patch: {
+            agentId,
+            settings: { ...(stateRef.current.settings as Settings), agentId },
+          },
         });
       },
 

@@ -15,6 +15,25 @@ function running() {
 }
 
 describe('conversation state', () => {
+  test('restores the conversation agent and resets a new chat to the default', () => {
+    const settings = {
+      autonomy: 'balanced' as const,
+      allowCloud: true,
+      apiBaseUrl: '',
+      activeWorkspaceId: null,
+      roles: {},
+      agentId: 'codex-cli',
+      onboardingComplete: true,
+    };
+    let state = reducer(
+      { ...initialState, settings },
+      { type: 'select-conversation', workspaceId: 'a', conversationId: 'chat-a', messages: [], agentId: 'claude-code' }
+    );
+    expect(state.agentId).toBe('claude-code');
+    state = reducer(state, { type: 'reset-conversation' });
+    expect(state.agentId).toBe('codex-cli');
+  });
+
   test('keeps background streaming, tool output, and changes when switching projects', () => {
     let state = select(running(), 'b');
     state = event(state, { type: 'assistant.delta', taskId: 'task-a', conversationId: 'chat-a', text: 'Reading files' });

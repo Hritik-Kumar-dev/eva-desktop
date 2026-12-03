@@ -56,6 +56,7 @@ export function ChatView(): JSX.Element {
     setNav,
     openThread,
     updateSettings,
+    selectAgent,
     setRoles,
     startQuickChat,
   } = useApp();
@@ -138,7 +139,7 @@ export function ChatView(): JSX.Element {
   const mainRole = state.settings?.roles.main;
   const activeModel = mainRole ? `${mainRole.providerId}::${mainRole.model}` : '';
   const [modelDraft, setModelDraft] = useState(activeModel);
-  const selectedAgentId = state.settings?.agentId ?? 'native';
+  const selectedAgentId = state.agentId || state.settings?.agentId || 'native';
   const externalMode = selectedAgentId !== 'native';
   const selectedAgent = state.agents.find((agent) => agent.id === selectedAgentId);
   const agentName = selectedAgent?.name ?? (externalMode ? 'External agent' : 'EVA Native');
@@ -220,7 +221,7 @@ export function ChatView(): JSX.Element {
     setSavingAgent(true);
     setError('');
     try {
-      await updateSettings({ agentId: value });
+      await selectAgent(value);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {

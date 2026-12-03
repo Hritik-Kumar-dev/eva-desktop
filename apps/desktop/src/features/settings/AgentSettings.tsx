@@ -76,13 +76,13 @@ function AgentRow({ agent }: { agent: AgentInfo }): JSX.Element {
         </div>
         <div className="agent-row-actions">
           {selected ? (
-            <Pill tone="ok">in use</Pill>
+            <Pill tone="ok">default</Pill>
           ) : (
             <button
               onClick={() => void updateSettings({ agentId: agent.id })}
               disabled={agent.kind === 'external' && !agent.installed}
             >
-              Use
+              Set default
             </button>
           )}
         </div>
@@ -153,7 +153,8 @@ export function AgentSettings(): JSX.Element {
           <div className="card-title" style={{ margin: 0 }}>Coding agents</div>
           <div className="hint">
             Bring your own installed coding agents. EVA runs their real CLI in the active project, streams their output,
-            and leaves authentication, model choice and permission policy to each agent.
+            and leaves authentication, model choice and permission policy to each agent. Each chat remembers its own
+            agent; the default below applies to new chats.
           </div>
         </div>
         <button onClick={() => void refresh()} disabled={busy}>{busy ? 'Scanning…' : 'Refresh discovery'}</button>

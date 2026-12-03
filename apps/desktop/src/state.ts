@@ -77,6 +77,8 @@ export interface State {
   focusFile?: { workspaceId: string; path: string; nonce: number };
   providers: ProviderSummary[];
   agents: AgentInfo[];
+  /** Agent selected for the open conversation, or the default for a new chat. */
+  agentId: string;
   settings?: Settings;
   tasks: TaskRecord[];
   activeTaskId?: string;
@@ -108,6 +110,7 @@ export const initialState: State = {
   conversationViews: {},
   providers: [],
   agents: [],
+  agentId: 'native',
   tasks: [],
   conversations: [],
   messages: [],
@@ -121,7 +124,7 @@ export const initialState: State = {
 
 export type Action =
   | { type: 'patch'; patch: Partial<State> }
-  | { type: 'select-conversation'; workspaceId: string; conversationId?: string; messages: ChatMessageRecord[] }
+  | { type: 'select-conversation'; workspaceId: string; conversationId?: string; messages: ChatMessageRecord[]; agentId?: string }
   | { type: 'event'; event: EvaEvent }
   | { type: 'user-message'; content: string }
   | { type: 'clear-error' }
@@ -137,6 +140,7 @@ function reduceAction(state: State, action: Action): State {
         ...state, ...emptyView(), ...cached,
         activeWorkspaceId: action.workspaceId,
         conversationId: action.conversationId,
+        agentId: action.agentId ?? cached?.agentId ?? state.settings?.agentId ?? 'native',
         messages: cached?.messages ?? action.messages,
         busy: Boolean(visibleRun),
         activeTaskId: visibleRun?.taskId ?? cached?.activeTaskId,
@@ -172,7 +176,7 @@ function reduceAction(state: State, action: Action): State {
       };
     case 'reset-conversation':
       if (state.busy) return state;
-      return { ...state, ...emptyView() };
+      return { ...state, ...emptyView(), agentId: state.settings?.agentId ?? 'native' };
     case 'event':
       return routeEvent(state, action.event);
     default:
@@ -433,15 +437,15 @@ function applyEvent(state: State, event: EvaEvent): State {
   }
 }
 
-type ConversationView = Pick<State, 'activeTaskId' | 'conversationId' | 'messages' | 'streaming' | 'busy' | 'activity' | 'fileChanges' | 'runStatus' | 'runSummary' | 'progress' | 'model'>;
+type ConversationView = Pick<State, 'activeTaskId' | 'conversationId' | 'agentId' | 'messages' | 'streaming' | 'busy' | 'activity' | 'fileChanges' | 'runStatus' | 'runSummary' | 'progress' | 'model'>;
 
 function viewOf(state: State): ConversationView {
-  const { activeTaskId, conversationId, messages, streaming, busy, activity, fileChanges, runStatus, runSummary, progress, model } = state;
-  return { activeTaskId, conversationId, messages, streaming, busy, activity, fileChanges, runStatus, runSummary, progress, model };
+  const { activeTaskId, conversationId, agentId, messages, streaming, busy, activity, fileChanges, runStatus, runSummary, progress, model } = state;
+  return { activeTaskId, conversationId, agentId, messages, streaming, busy, activity, fileChanges, runStatus, runSummary, progress, model };
 }
 
 function emptyView(): ConversationView {
-  return { activeTaskId: undefined, conversationId: undefined, messages: [], streaming: '', busy: false,
+  return { activeTaskId: undefined, conversationId: undefined, agentId: 'native', messages: [], streaming: '', busy: false,
     activity: [], fileChanges: [], runStatus: 'idle', runSummary: undefined, progress: undefined, model: undefined };
 }
 

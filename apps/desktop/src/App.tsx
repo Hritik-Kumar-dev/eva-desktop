@@ -213,7 +213,7 @@ function DesktopShell(): JSX.Element {
     state.nav === 'chat'
       ? activeConversation?.title ?? (workspace ? 'New conversation' : 'Chat')
       : TITLES[state.nav];
-  const activeAgentId = state.settings?.agentId ?? 'native';
+  const activeAgentId = state.agentId || state.settings?.agentId || 'native';
   const activeAgent = state.agents.find((agent) => agent.id === activeAgentId);
   const agentName = activeAgent?.name ?? (activeAgentId === 'native' ? 'EVA Native' : 'Agent');
   const headerStatus = state.busy ? 'Working' : state.status?.running ? 'Ready' : 'Offline';
