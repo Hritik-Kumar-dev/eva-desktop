@@ -50,6 +50,7 @@ import { TerminalManager } from './terminal.js';
 import { BrowserManager } from './browser.js';
 import { McpManager } from './mcp.js';
 import { VoiceManager, voiceConfigSchema, type VoiceTarget } from './voice.js';
+import { RECAP_INSTRUCTION, plainSpeech, spokenRecap } from './recap.js';
 import {
   AgentProcessManager,
   AgentTerminalManager,
@@ -499,9 +500,10 @@ export class EvaRuntime {
   private emit(event: EvaEvent): void {
     try {
       this.emitEvent(event);
-      if (event.type === 'assistant.message') this.voice?.speak(event.content);
-      if (event.type === 'approval.required') this.voice?.speak(`I need your permission. ${event.approval.title}. ${event.approval.reason}. Say approve or deny, or use the permission buttons.`);
-      if (event.type === 'task.failed') this.voice?.speak(`I could not finish the task. ${event.message}`);
+      if (event.type === 'assistant.message') this.voice?.speak(spokenRecap(event.content));
+      if (event.type === 'approval.required') this.voice?.speak(`I need your permission to ${plainSpeech(event.approval.title).toLowerCase()}. Say approve or deny.`);
+      // Error text is mostly paths and stack traces; the chat shows it in full.
+      if (event.type === 'task.failed') this.voice?.speak('I could not finish the task. The reason is in the chat.');
       if (event.type === 'task.cancelled') this.voice?.speak('Task stopped.');
     } catch (error) {
       log('warn', 'event emission failed', error);
@@ -1738,10 +1740,11 @@ export class EvaRuntime {
       .slice(-6)
       .map((message) => `${message.role}: ${message.content.slice(0, 1200)}`)
       .join('\n');
-    const prompt =
+    const request =
       !resumeId && context
         ? `Previous conversation from this EVA chat, for context only:\n${context}\n\nCurrent request:\n${input.content}`
         : input.content;
+    const prompt = `${request} (${RECAP_INSTRUCTION})`;
 
     try {
       if (path.resolve(session.workingDir) !== path.resolve(workspace.root)) {
@@ -1864,7 +1867,9 @@ export class EvaRuntime {
       this.voice.speak('I am still working. Your transcription has been saved as a draft.');
       return;
     }
-    const result = await this.startChat({ ...target, content: text });
+    // Keep talking to the agent this chat already uses.
+    const agentId = target.conversationId ? this.db.getConversation(target.conversationId)?.agentId : undefined;
+    const result = await this.startChat({ ...target, content: text, ...(agentId ? { agentId } : {}) });
     this.emit({ type: 'voice.transcript', ...target, conversationId: result.conversationId, text, sent: true });
   }
 
@@ -2008,7 +2013,7 @@ export class EvaRuntime {
         model: route.model,
         role: route.role,
         routeReason: route.reason,
-        systemPrompt,
+        systemPrompt: `${systemPrompt}\n\n${RECAP_INSTRUCTION}`,
         tools: registry,
         toolContext: {
           executor,
