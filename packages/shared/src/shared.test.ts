@@ -78,6 +78,11 @@ describe('redaction', () => {
     expect(output).not.toContain('user:pw@');
   });
 
+  test('scrubs the newer Google API key format', () => {
+    const output = redactString('key AQ.not-a-real-key_EXAMPLE_0000000000');
+    expect(output).toBe('key AQ.***');
+  });
+
   test('scrubs explicit secrets even without a known pattern', () => {
     expect(redactString('value=super-secret-value', ['super-secret-value'])).toBe(
       'value=[redacted]'

@@ -7,6 +7,7 @@ const PATTERNS: Array<{ name: string; re: RegExp; replace: string }> = [
   { name: 'github-pat', re: /\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, replace: 'github_pat_***' },
   { name: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{16,}\b/g, replace: 'gh*_***' },
   { name: 'google-api-key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/g, replace: 'AIza***' },
+  { name: 'google-api-key-v2', re: /\bAQ\.[A-Za-z0-9_-]{20,}\b/g, replace: 'AQ.***' },
   { name: 'aws-access-key', re: /\bAKIA[A-Z0-9]{12,}\b/g, replace: 'AKIA***' },
   { name: 'slack', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, replace: 'xox*-***' },
   {
