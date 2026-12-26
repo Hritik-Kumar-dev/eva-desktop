@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eva — a local-first AI development agent for your desktop</title>
+  <meta name="description" content="Download Eva for Linux, macOS and Windows. It reads, edits, runs and verifies code on your machine, with Claude, GPT, Gemini or a local model.">
+  <meta name="theme-color" content="#090a0c">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#download">Skip to download</a>
+  <header class="bar wrap">
+    <a class="brand" href="./"><img src="icon.png" alt="" width="28" height="28">Eva</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/Hritik-Kumar-dev/eva-desktop">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <h1>The coding agent that works <em>on your machine</em></h1>
+      <p class="lead">Eva reads, edits, runs and checks your real code, then takes the change to a pull request. Bring Claude, GPT, Gemini or a local model.</p>
+      <div class="actions">
+        <a class="button primary" id="primary" href="#download">Download Eva</a>
+        <a class="button" href="https://github.com/Hritik-Kumar-dev/eva-desktop">View source</a>
+      </div>
+      <p class="note" id="release-note">Free and open source (MIT). Linux, macOS and Windows.</p>
+      <figure class="shot">
+        <img src="shots/eva1.png" alt="Eva fixing a web page: the project tree, the conversation with its tool activity, and the live diff awaiting review" width="1920" height="1200">
+      </figure>
+    </section>
+
+    <section id="features" class="wrap">
+      <h2>What you get</h2>
+      <div class="grid">
+        <article><h3>Real work, checked</h3><p>Edits files, runs your tests and builds, and marks a task unverified when nothing was run to prove it.</p></article>
+        <article><h3>You stay in charge</h3><p>Choose from read-only to full access. High-impact actions ask first, and every edit shows a diff you can reject.</p></article>
+        <article><h3>Your choice of model</h3><p>Anthropic, OpenAI, Gemini, OpenRouter, Ollama or any compatible endpoint. Or drive your installed Claude Code from the same window.</p></article>
+        <article><h3>Threads and history</h3><p>Run parallel tasks in separate git worktrees, and pick up any conversation later, even after switching models.</p></article>
+        <article><h3>Voice</h3><p>Talk to it with a cloud speech API, or set up Whisper and Piper to run speech on your computer.</p></article>
+        <article><h3>Screen control <span class="tag">Linux</span></h3><p>Turn it on and Eva can look at your screen, click and type in other apps. It asks before it starts.</p></article>
+      </div>
+      <div class="pair">
+        <figure><img src="shots/eva105.png" alt="A failed build with its diagnostics shown in the conversation" loading="lazy"><figcaption>Commands and their output, in the conversation</figcaption></figure>
+        <figure><img src="shots/eva104.png" alt="Task history with verification status and an event log" loading="lazy"><figcaption>A history of every task and what was verified</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="wrap privacy">
+      <h2>Where your code goes</h2>
+      <p>Tools run on your computer and API keys stay in your system keychain. Eva’s account service, used only for GitHub sign-in, never receives your code or conversations. The model provider you choose does receive what the agent sends it, including file contents and, with screen control on, screenshots. Use a local model to keep all of it on your machine.</p>
+    </section>
+
+    <section id="download" class="wrap">
+      <h2>Download</h2>
+      <p class="note" id="version">Installers are published on GitHub Releases.</p>
+      <div class="platforms">
+        <article data-os="linux">
+          <h3>Linux <span class="note">x64</span></h3>
+          <a class="button" data-asset="\.deb$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Debian / Ubuntu (.deb)</a>
+          <a class="button" data-asset="\.rpm$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Fedora (.rpm)</a>
+          <a class="button" data-asset="\.AppImage$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">AppImage</a>
+          <p>Install the .deb with <code>sudo apt install ./Eva_*.deb</code></p>
+        </article>
+        <article data-os="mac">
+          <h3>macOS <span class="note">11 or later</span></h3>
+          <a class="button" data-asset="aarch64\.dmg$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Apple silicon (.dmg)</a>
+          <a class="button" data-asset="x64\.dmg$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Intel (.dmg)</a>
+          <p>The app is not notarised yet. After the first blocked launch, open <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. If macOS calls it damaged, run <code>xattr -cr /Applications/Eva.app</code>.</p>
+        </article>
+        <article data-os="windows">
+          <h3>Windows <span class="note">10 / 11, x64</span></h3>
+          <a class="button" data-asset="setup\.exe$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Installer (.exe)</a>
+          <a class="button" data-asset="\.msi$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">MSI package</a>
+          <p>The installer is not code-signed yet. If SmartScreen appears, choose <strong>More info → Run anyway</strong>.</p>
+        </article>
+      </div>
+      <p class="note">You also need <a href="https://git-scm.com/downloads">Git</a>, and either a model API key or <a href="https://ollama.com">Ollama</a>.</p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>Eva · MIT licensed</span>
+    <a href="https://github.com/Hritik-Kumar-dev/eva-desktop/issues">Report a problem</a>
+  </footer>
+  <script src="main.js"></script>
+</body>
+</html>
