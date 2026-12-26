@@ -30,7 +30,7 @@ export interface AgentDefinition {
   authEnv: string[];
   configHint: string;
   /** Build the argv (after the executable) for one prompt. */
-  buildArgs(input: { prompt: string; sessionId?: string }): string[];
+  buildArgs(input: { prompt: string; sessionId?: string; fullAccess?: boolean }): string[];
   /** Build the argv for the CLI's native interactive terminal UI. */
   buildInteractiveArgs(input: { sessionId?: string }): string[];
   /** Parse one complete stdout line into normalized activity events. */
@@ -327,7 +327,16 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     configPaths: ['.kiro', '.aws/sso/cache'],
     authEnv: ['KIRO_API_KEY'],
     configHint: 'Uses your Kiro CLI configuration (~/.kiro).',
-    buildArgs: ({ prompt }) => ['chat', '--no-interactive', prompt],
+    // Kiro refuses file writes and shell commands in non-interactive mode unless
+    // those tools are trusted. File access is always trusted; shell commands are
+    // trusted only when the user chose full access, which is exactly where Eva's
+    // own run_command would skip approval too.
+    buildArgs: ({ prompt, fullAccess }) => [
+      'chat',
+      '--no-interactive',
+      `--trust-tools=${fullAccess ? 'fs_read,fs_write,execute_bash' : 'fs_read,fs_write'}`,
+      prompt,
+    ],
     buildInteractiveArgs: ({ sessionId }) => (sessionId ? ['chat', '--resume-id', sessionId] : ['chat']),
   },
   {

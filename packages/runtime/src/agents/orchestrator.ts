@@ -4,7 +4,7 @@
 
 import type { AgentDefinition, AgentOutputEvent } from './adapters.js';
 import { createLineBuffer } from './adapters.js';
-import { AgentProcessManager, stripAnsi, type AgentProcessResult } from './process.js';
+import { AgentProcessManager, AnsiStripper, type AgentProcessResult } from './process.js';
 
 export interface ExternalAgentRunInput {
   definition: AgentDefinition;
@@ -13,6 +13,8 @@ export interface ExternalAgentRunInput {
   cwd: string;
   signal: AbortSignal;
   sessionId?: string;
+  /** True when the user selected full access, so the agent may run its own tools. */
+  fullAccess?: boolean;
   onEvent: (event: AgentOutputEvent) => void;
   onStderr?: (chunk: string) => void;
   timeoutMs?: number;
@@ -48,10 +50,18 @@ export class ExternalAgentRunner {
           for (const event of definition.parseLine!(line)) handleEvent(event);
         })
       : undefined;
+    // Streams can split an escape sequence across writes, so both channels are
+    // filtered statefully rather than chunk by chunk.
+    const stdoutAnsi = new AnsiStripper();
+    const stderrAnsi = new AnsiStripper();
 
     const result = await this.processes.run({
       executable: input.executable,
-      args: definition.buildArgs({ prompt: input.prompt, ...(sessionId ? { sessionId } : {}) }),
+      args: definition.buildArgs({
+        prompt: input.prompt,
+        ...(sessionId ? { sessionId } : {}),
+        ...(input.fullAccess ? { fullAccess: true } : {}),
+      }),
       cwd: input.cwd,
       signal: input.signal,
       ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
@@ -60,16 +70,25 @@ export class ExternalAgentRunner {
           lineBuffer.push(chunk);
           return;
         }
-        const text = stripAnsi(chunk);
+        const text = stdoutAnsi.push(chunk);
         if (text) input.onEvent({ type: 'text', text });
       },
       onStderr: (chunk) => {
-        stderr = (stderr + stripAnsi(chunk)).slice(-8_000);
-        input.onStderr?.(chunk);
+        const text = stderrAnsi.push(chunk);
+        if (!text) return;
+        stderr = (stderr + text).slice(-8_000);
+        input.onStderr?.(text);
       },
     });
 
     lineBuffer?.flush();
+    const stdoutTail = stdoutAnsi.flush();
+    if (stdoutTail) input.onEvent({ type: 'text', text: stdoutTail });
+    const stderrTail = stderrAnsi.flush();
+    if (stderrTail) {
+      stderr = (stderr + stderrTail).slice(-8_000);
+      input.onStderr?.(stderrTail);
+    }
     return {
       ...result,
       ...(sessionId ? { sessionId } : {}),

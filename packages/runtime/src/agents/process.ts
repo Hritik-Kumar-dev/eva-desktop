@@ -91,6 +91,50 @@ export function stripAnsi(text: string): string {
   );
 }
 
+/**
+ * Removes ANSI control sequences from a stream, including sequences split
+ * across chunks. CLIs routinely write the escape prefix and the rest of a
+ * coloured error in separate writes, which a per-chunk strip cannot remove.
+ */
+export class AnsiStripper {
+  private pending = '';
+
+  push(chunk: string): string {
+    const text = this.pending + chunk;
+    this.pending = '';
+    const start = incompleteEscapeStart(text);
+    if (start === -1) return stripAnsi(text);
+    this.pending = text.slice(start);
+    return stripAnsi(text.slice(0, start));
+  }
+
+  flush(): string {
+    const rest = stripAnsi(this.pending);
+    this.pending = '';
+    return rest;
+  }
+}
+
+/** Index of a trailing escape sequence that has not received its final byte. */
+function incompleteEscapeStart(text: string): number {
+  const escape = Math.max(text.lastIndexOf('\u001b'), text.lastIndexOf('\u009b'));
+  if (escape === -1) return -1;
+  const rest = text.slice(escape);
+  if (rest.startsWith('\u009b') || rest.startsWith('\u001b[')) {
+    const body = rest.slice(rest[0] === '\u009b' ? 1 : 2);
+    for (const character of body) {
+      const code = character.charCodeAt(0);
+      if (code >= 0x40 && code <= 0x7e) return -1;
+    }
+    return escape;
+  }
+  if (rest.startsWith('\u001b]')) {
+    const body = rest.slice(2);
+    return body.includes('\u0007') || body.includes('\u001b\\') ? -1 : escape;
+  }
+  return rest === '\u001b' ? escape : -1;
+}
+
 async function pump(
   stream: ReadableStream<Uint8Array> | undefined,
   onChunk: (chunk: string) => void

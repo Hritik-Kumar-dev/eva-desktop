@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createLineBuffer, EXTERNAL_AGENTS, agentDefinition } from './adapters.js';
 import { discoverAgents, resolveExecutable } from './discovery.js';
-import { AgentProcessManager, stripAnsi } from './process.js';
+import { AgentProcessManager, AnsiStripper, stripAnsi } from './process.js';
 
 const tempDirs: string[] = [];
 
@@ -158,6 +158,32 @@ describe('agent adapters', () => {
 
   test('ANSI sequences are removed for chat output', () => {
     expect(stripAnsi('\u001b[32mready\u001b[0m')).toBe('ready');
+  });
+
+  test('ANSI sequences split across chunks are still removed', () => {
+    const stripper = new AnsiStripper();
+    expect(stripper.push('\u001b[9')).toBe('');
+    expect(stripper.push('1mError: ')).toBe('Error: ');
+    expect(stripper.push('\u001b[0mInvalid URL')).toBe('Invalid URL');
+    expect(stripper.flush()).toBe('');
+  });
+
+  test('Kiro trusts file tools for non-interactive runs', () => {
+    expect(agentDefinition('kiro-cli')!.buildArgs({ prompt: 'hello' })).toEqual([
+      'chat',
+      '--no-interactive',
+      '--trust-tools=fs_read,fs_write',
+      'hello',
+    ]);
+  });
+
+  test('Kiro also trusts shell commands under full access', () => {
+    expect(agentDefinition('kiro-cli')!.buildArgs({ prompt: 'hello', fullAccess: true })).toEqual([
+      'chat',
+      '--no-interactive',
+      '--trust-tools=fs_read,fs_write,execute_bash',
+      'hello',
+    ]);
   });
 });
 

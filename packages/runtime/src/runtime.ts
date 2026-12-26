@@ -1731,6 +1731,7 @@ export class EvaRuntime {
         cwd: workspace.root,
         signal: controller.signal,
         ...(resumeId ? { sessionId: resumeId } : {}),
+        ...(this.autonomy() === 'full-access' ? { fullAccess: true } : {}),
         onEvent: handle,
         onStderr: (chunk) => {
           stderr = (stderr + chunk).slice(-4_000);
@@ -1758,9 +1759,12 @@ export class EvaRuntime {
         throw new EvaError('agent_timeout', `${definition.name} was stopped after running for too long.`);
       }
       if (result.code !== 0) {
+        // The runner's stderr is already stripped of ANSI colouring; the local
+        // copy is only a fallback for an agent that emitted nothing else.
+        const detail = (result.stderr || stderr).trim();
         throw new EvaError(
           'agent_failed',
-          `${definition.name} exited with code ${result.code}${stderr.trim() ? `: ${redactString(stderr.trim()).slice(-1_200)}` : '.'}`
+          `${definition.name} exited with code ${result.code}${detail ? `: ${redactString(detail).slice(-1_200)}` : '.'}`
         );
       }
       if (result.error || agentFailure) {
