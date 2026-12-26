@@ -90,6 +90,20 @@ function computeUnifiedDiff(filePath: string, before: string | null, after: stri
 
 const VERSION = '0.1.0';
 const PROVIDER_SECRET_PREFIX = 'provider.';
+
+/**
+ * The first model of a provider is its default. A refreshed list must not hand
+ * that position to whatever sorts first.
+ */
+export function preferredFirst(
+  models: string[],
+  record: { kind: string; models: string[] },
+  requested?: string
+): string[] {
+  const preferred = [requested, record.models[0], record.kind === 'anthropic' ? 'claude-opus-5-6' : undefined]
+    .find((model): model is string => Boolean(model) && models.includes(model!));
+  return preferred ? [preferred, ...models.filter((model) => model !== preferred)] : models;
+}
 const AUTH_REFRESH_SECRET = 'auth.refresh';
 const IGNORED_TREE_DIRS = new Set(['.git', 'node_modules', 'dist', 'target', '.turbo', 'coverage', '.next']);
 const MAX_READ_BYTES = 1024 * 1024;
@@ -734,7 +748,7 @@ export class EvaRuntime {
         const record = this.db.getProvider(params.providerId);
         if (!record) throw new EvaError('not_found', 'Unknown provider');
         const adapter = await this.adapterFor(record, params.model ?? record.models[0]);
-        const models = await adapter.listModels();
+        const models = preferredFirst(await adapter.listModels(), record, params.model);
         this.db.upsertProvider({ ...record, models });
         await this.rebuildProviders();
         return { models };
@@ -1402,7 +1416,7 @@ export class EvaRuntime {
     const adapter = await this.adapterFor(record, model);
     const result = await adapter.test(model);
     if (result.ok && result.models?.length) {
-      this.db.upsertProvider({ ...record, models: result.models });
+      this.db.upsertProvider({ ...record, models: preferredFirst(result.models, record, model) });
       await this.rebuildProviders();
     }
     return result;

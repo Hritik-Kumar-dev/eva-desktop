@@ -21,6 +21,15 @@ const DEFAULT_URLS: Partial<Record<ProviderKind, string>> = {
   'openai-compatible': 'http://127.0.0.1:1234/v1',
 };
 
+const MODEL_EXAMPLES: Record<ProviderKind, string> = {
+  ollama: 'qwen2.5-coder:7b',
+  openai: 'gpt-4.1',
+  anthropic: 'claude-opus-5-6',
+  gemini: 'gemini-2.5-flash',
+  openrouter: 'anthropic/claude-sonnet-4.5',
+  'openai-compatible': 'local-model',
+};
+
 export function ProviderForm({
   initialKind = 'ollama',
   onSaved,
@@ -123,7 +132,7 @@ export function ProviderForm({
       ) : null}
 
       <Field label="Default model" hint="Leave empty to discover the models available at this endpoint.">
-        <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="e.g. qwen2.5-coder:7b" />
+        <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={`e.g. ${MODEL_EXAMPLES[kind]}`} />
       </Field>
 
       <div className="row">
