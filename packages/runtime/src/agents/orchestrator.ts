@@ -5,6 +5,7 @@
 import type { AgentDefinition, AgentOutputEvent } from './adapters.js';
 import { createLineBuffer } from './adapters.js';
 import { AgentProcessManager, AnsiStripper, type AgentProcessResult } from './process.js';
+import type { AutonomyPreset } from '@eva/shared';
 
 export interface ExternalAgentRunInput {
   definition: AgentDefinition;
@@ -13,8 +14,8 @@ export interface ExternalAgentRunInput {
   cwd: string;
   signal: AbortSignal;
   sessionId?: string;
-  /** True when the user selected full access, so the agent may run its own tools. */
-  fullAccess?: boolean;
+  /** The user's autonomy preset, mapped by each adapter to the CLI's own permissions. */
+  autonomy?: AutonomyPreset;
   onEvent: (event: AgentOutputEvent) => void;
   onStderr?: (chunk: string) => void;
   timeoutMs?: number;
@@ -60,7 +61,7 @@ export class ExternalAgentRunner {
       args: definition.buildArgs({
         prompt: input.prompt,
         ...(sessionId ? { sessionId } : {}),
-        ...(input.fullAccess ? { fullAccess: true } : {}),
+        ...(input.autonomy ? { autonomy: input.autonomy } : {}),
       }),
       cwd: input.cwd,
       signal: input.signal,

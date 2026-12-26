@@ -6,7 +6,7 @@
 // Capabilities are declared per adapter; callers must degrade gracefully when a
 // capability is absent rather than pretending it exists.
 
-import type { AgentCapability, AgentKind } from '@eva/shared';
+import type { AgentCapability, AgentKind, AutonomyPreset } from '@eva/shared';
 
 export type AgentOutputEvent =
   | { type: 'text'; text: string }
@@ -30,7 +30,7 @@ export interface AgentDefinition {
   authEnv: string[];
   configHint: string;
   /** Build the argv (after the executable) for one prompt. */
-  buildArgs(input: { prompt: string; sessionId?: string; fullAccess?: boolean }): string[];
+  buildArgs(input: { prompt: string; sessionId?: string; autonomy?: AutonomyPreset }): string[];
   /** Build the argv for the CLI's native interactive terminal UI. */
   buildInteractiveArgs(input: { sessionId?: string }): string[];
   /** Parse one complete stdout line into normalized activity events. */
@@ -118,6 +118,13 @@ function parseClaudeLine(line: string): AgentOutputEvent[] {
         });
       }
     }
+  }
+
+  if (json.type === 'system' && json.subtype === 'permission_denied') {
+    events.push({
+      type: 'notice',
+      message: `Claude Code was not allowed to use ${asString(json.tool_name) ?? 'a tool'}. Raise the autonomy level in Settings, or use the interactive terminal to approve it.`,
+    });
   }
 
   if (json.type === 'result' && json.is_error === true) {
@@ -214,14 +221,31 @@ function parseCodexLine(line: string): AgentOutputEvent[] {
   return events;
 }
 
-function claudeArgs({ prompt, sessionId }: { prompt: string; sessionId?: string }): string[] {
+/**
+ * A headless Claude Code run cannot show permission prompts, so anything that
+ * would prompt is refused. The mode therefore has to follow the EVA preset:
+ * file edits under balanced/trusted, everything only under full access.
+ * Strict keeps the CLI's own default, since there is nobody to ask.
+ */
+function claudePermissionMode(autonomy: AutonomyPreset): string | undefined {
+  if (autonomy === 'readonly') return 'plan';
+  if (autonomy === 'full-access') return 'bypassPermissions';
+  if (autonomy === 'strict') return undefined;
+  return 'acceptEdits';
+}
+
+function claudeArgs({ prompt, sessionId, autonomy = 'balanced' }: { prompt: string; sessionId?: string; autonomy?: AutonomyPreset }): string[] {
+  const mode = claudePermissionMode(autonomy);
   return [
     '-p',
-    prompt,
     '--output-format',
     'stream-json',
     '--verbose',
+    ...(mode ? ['--permission-mode', mode] : []),
     ...(sessionId ? ['--resume', sessionId] : []),
+    // Keeps a prompt that starts with "-" from being read as an option.
+    '--',
+    prompt,
   ];
 }
 
@@ -328,15 +352,14 @@ export const EXTERNAL_AGENTS: AgentDefinition[] = [
     authEnv: ['KIRO_API_KEY'],
     configHint: 'Uses your Kiro CLI configuration (~/.kiro).',
     // Kiro refuses file writes and shell commands in non-interactive mode unless
-    // those tools are trusted. File access is always trusted; shell commands are
-    // trusted only when the user chose full access, which is exactly where Eva's
-    // own run_command would skip approval too.
-    buildArgs: ({ prompt, fullAccess }) => [
-      'chat',
-      '--no-interactive',
-      `--trust-tools=${fullAccess ? 'fs_read,fs_write,execute_bash' : 'fs_read,fs_write'}`,
-      prompt,
-    ],
+    // those tools are trusted. Reads are always trusted, writes unless the user
+    // chose read-only or strict, and shell commands only under full access.
+    buildArgs: ({ prompt, autonomy = 'balanced' }) => {
+      const tools = ['fs_read'];
+      if (autonomy !== 'readonly' && autonomy !== 'strict') tools.push('fs_write');
+      if (autonomy === 'full-access') tools.push('execute_bash');
+      return ['chat', '--no-interactive', `--trust-tools=${tools.join(',')}`, prompt];
+    },
     buildInteractiveArgs: ({ sessionId }) => (sessionId ? ['chat', '--resume-id', sessionId] : ['chat']),
   },
   {

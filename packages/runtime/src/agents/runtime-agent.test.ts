@@ -107,7 +107,7 @@ exit 0
       })) as { taskId: string };
       await waitForTask(runtime, second.taskId);
       const invocations = fs.readFileSync(argsFile, 'utf8').trim().split('\n');
-      expect(invocations[0]).toContain('-p Do the thing');
+      expect(invocations[0]).toContain('--permission-mode acceptEdits -- Do the thing');
       expect(invocations[1]).toContain('--resume fake-session');
       expect(runtime.db.listAgentSessions(workspace.id).length).toBe(2);
     } finally {

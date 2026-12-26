@@ -177,8 +177,34 @@ describe('agent adapters', () => {
     ]);
   });
 
+  test('Kiro does not trust writes in read-only mode', () => {
+    expect(agentDefinition('kiro-cli')!.buildArgs({ prompt: 'hello', autonomy: 'readonly' })).toContain('--trust-tools=fs_read');
+  });
+
+  test('Claude Code gets a permission mode matching the autonomy preset', () => {
+    const claude = agentDefinition('claude-code')!;
+    const mode = (autonomy: 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access') => {
+      const args = claude.buildArgs({ prompt: 'hello', autonomy });
+      const at = args.indexOf('--permission-mode');
+      return at === -1 ? undefined : args[at + 1];
+    };
+    expect(mode('readonly')).toBe('plan');
+    expect(mode('strict')).toBeUndefined();
+    expect(mode('balanced')).toBe('acceptEdits');
+    expect(mode('trusted')).toBe('acceptEdits');
+    expect(mode('full-access')).toBe('bypassPermissions');
+    expect(claude.buildArgs({ prompt: '--version' }).slice(-2)).toEqual(['--', '--version']);
+  });
+
+  test('Claude Code permission denials are surfaced', () => {
+    const events = agentDefinition('claude-code')!.parseLine!(
+      JSON.stringify({ type: 'system', subtype: 'permission_denied', tool_name: 'Write' })
+    );
+    expect(events.some((event) => event.type === 'notice' && event.message.includes('Write'))).toBe(true);
+  });
+
   test('Kiro also trusts shell commands under full access', () => {
-    expect(agentDefinition('kiro-cli')!.buildArgs({ prompt: 'hello', fullAccess: true })).toEqual([
+    expect(agentDefinition('kiro-cli')!.buildArgs({ prompt: 'hello', autonomy: 'full-access' })).toEqual([
       'chat',
       '--no-interactive',
       '--trust-tools=fs_read,fs_write,execute_bash',

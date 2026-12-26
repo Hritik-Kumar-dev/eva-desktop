@@ -1731,7 +1731,7 @@ export class EvaRuntime {
         cwd: workspace.root,
         signal: controller.signal,
         ...(resumeId ? { sessionId: resumeId } : {}),
-        ...(this.autonomy() === 'full-access' ? { fullAccess: true } : {}),
+        autonomy: this.autonomy(),
         onEvent: handle,
         onStderr: (chunk) => {
           stderr = (stderr + chunk).slice(-4_000);
