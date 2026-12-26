@@ -5,6 +5,7 @@ export {
   createLineBuffer,
   isKnownAgent,
   type AgentDefinition,
+  type AgentMcpServer,
   type AgentOutputEvent,
 } from './adapters.js';
 export {

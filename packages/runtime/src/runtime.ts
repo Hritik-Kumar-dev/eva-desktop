@@ -21,7 +21,9 @@ import {
   EvaApiClient,
   type ConnectedRepository,
 } from '@eva/github';
-import { ApprovalStore } from '@eva/permissions';
+import { ApprovalStore, decide } from '@eva/permissions';
+import { rm, writeFile } from 'node:fs/promises';
+import { SCREEN_SERVER, serveScreenTools } from './screen-mcp.js';
 import {
   EvaError,
   PROTOCOL_VERSION,
@@ -60,6 +62,7 @@ import {
   isKnownAgent,
   validateManualExecutable,
   type AgentDefinition,
+  type AgentMcpServer,
   type AgentOutputEvent,
 } from './agents/index.js';
 
@@ -1746,9 +1749,15 @@ export class EvaRuntime {
         : input.content;
     const prompt = `${request} (${RECAP_INSTRUCTION})`;
 
+    let screen: Awaited<ReturnType<EvaRuntime['screenServerFor']>> | undefined;
     try {
       if (path.resolve(session.workingDir) !== path.resolve(workspace.root)) {
         throw new EvaError('validation', 'The agent session working directory does not match the active project.');
+      }
+      // Only Claude Code takes a per-run MCP server on its command line.
+      if (definition.id === 'claude-code' && this.autonomy() !== 'readonly'
+        && this.computerControlEnabled() && computerControlSupported()) {
+        screen = await this.screenServerFor(task.id, workspace.id, controller.signal);
       }
       const result = await this.externalAgents.run({
         definition,
@@ -1758,6 +1767,7 @@ export class EvaRuntime {
         signal: controller.signal,
         ...(resumeId ? { sessionId: resumeId } : {}),
         autonomy: this.autonomy(),
+        ...(screen ? { mcp: screen.mcp } : {}),
         onEvent: handle,
         onStderr: (chunk) => {
           stderr = (stderr + chunk).slice(-4_000);
@@ -1848,9 +1858,71 @@ export class EvaRuntime {
       this.db.addTaskEvent(task.id, 'task.failed', eva.toJSON());
       this.emit({ type: 'task.failed', taskId: task.id, code: eva.code, message: eva.message });
     } finally {
+      await screen?.close();
       this.running.delete(task.id);
       this.approvals.cancelTask(task.id);
     }
+  }
+
+  private async askUser(
+    taskId: string,
+    workspaceId: string,
+    signal: AbortSignal,
+    request: Omit<Parameters<ApprovalStore['request']>[0], 'taskId' | 'workspaceId'>
+  ): Promise<{ granted: boolean; approvalId: string; reason?: string }> {
+    this.db.updateTask(taskId, { status: 'waiting_approval' });
+    const pending = this.approvals.request({ taskId, workspaceId, ...request });
+    this.db.recordApproval(pending.view);
+    this.emit({ type: 'approval.required', taskId, approval: pending.view });
+    const granted = await pending.decision;
+    this.db.decideApproval(pending.view.id, granted ? 'granted' : 'denied');
+    this.emit({ type: 'approval.resolved', taskId, approvalId: pending.view.id, granted });
+    if (!signal.aborted) this.db.updateTask(taskId, { status: 'running' });
+    return { granted, approvalId: pending.view.id, ...(granted ? {} : { reason: 'The user rejected this action' }) };
+  }
+
+  /** Lets Claude Code use the screen, with Eva's policy deciding each call. */
+  private async screenServerFor(
+    taskId: string,
+    workspaceId: string,
+    signal: AbortSignal
+  ): Promise<{ mcp: AgentMcpServer; close: () => Promise<void> }> {
+    const session = new ComputerSession({ tokenFile: path.join(this.dataDir, 'screen-portal-token') });
+    const server = serveScreenTools(computerTools(session), async (tool, args) => {
+      const description = tool.assess?.(args as never, undefined as never);
+      const decision = decide(tool.category, this.autonomy(), { destructive: Boolean(description?.destructive) });
+      if (decision === 'ask') {
+        const answer = await this.askUser(taskId, workspaceId, signal, {
+          category: tool.category,
+          tool: tool.name,
+          title: description?.title ?? 'Use your screen',
+          reason: description?.reason ?? '',
+          preview: description?.preview ?? tool.name,
+          paths: [],
+          args,
+        });
+        if (!answer.granted) return { ok: false, summary: 'The user rejected this action.' };
+      }
+      if (decision === 'deny' || signal.aborted) return { ok: false, summary: 'Not allowed.' };
+      return tool.execute(args as never, { signal } as never);
+    });
+    // The token stays out of the process list: it goes in a private file.
+    const configFile = path.join(this.dataDir, `screen-mcp-${taskId}.json`);
+    await writeFile(
+      configFile,
+      JSON.stringify({
+        mcpServers: { [SCREEN_SERVER]: { type: 'http', url: server.url, headers: { Authorization: `Bearer ${server.token}` } } },
+      }),
+      { mode: 0o600 }
+    );
+    return {
+      mcp: { configFile, allow: `mcp__${SCREEN_SERVER}` },
+      close: async () => {
+        server.close();
+        session.close();
+        await rm(configFile, { force: true });
+      },
+    };
   }
 
   private async handleVoiceTranscript(target: VoiceTarget, text: string): Promise<void> {
@@ -2032,11 +2104,8 @@ export class EvaRuntime {
         autonomy: input.autonomy,
         signal: controller.signal,
         gate: {
-          request: async (request) => {
-            this.db.updateTask(task.id, { status: 'waiting_approval' });
-            const pending = this.approvals.request({
-              taskId: task.id,
-              workspaceId: workspace.id,
+          request: (request) =>
+            this.askUser(task.id, workspace.id, controller.signal, {
               category: request.category,
               tool: request.tool,
               title: request.description.title,
@@ -2044,24 +2113,7 @@ export class EvaRuntime {
               preview: request.description.preview,
               paths: request.description.paths ?? [],
               args: request.args,
-            });
-            this.db.recordApproval(pending.view);
-            this.emit({ type: 'approval.required', taskId: task.id, approval: pending.view });
-            const granted = await pending.decision;
-            this.db.decideApproval(pending.view.id, granted ? 'granted' : 'denied');
-            this.emit({
-              type: 'approval.resolved',
-              taskId: task.id,
-              approvalId: pending.view.id,
-              granted,
-            });
-            if (!controller.signal.aborted) this.db.updateTask(task.id, { status: 'running' });
-            return {
-              granted,
-              approvalId: pending.view.id,
-              ...(granted ? {} : { reason: 'The user rejected this action' }),
-            };
-          },
+            }),
         },
         onEvent: (event) => {
           switch (event.type) {

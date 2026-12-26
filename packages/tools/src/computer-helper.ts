@@ -4,11 +4,15 @@
 export const COMPUTER_HELPER = String.raw`
 import base64, json, os, subprocess, sys, time, urllib.parse
 
+WAYLAND = os.environ.get('XDG_SESSION_TYPE') == 'wayland' or bool(os.environ.get('WAYLAND_DISPLAY'))
+# On X11, GTK would otherwise try a leftover Wayland socket and see an empty screen.
+if not WAYLAND:
+    os.environ['GDK_BACKEND'] = 'x11'
+
 import gi
 gi.require_version('Gdk', '3.0')
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib
 
-WAYLAND = os.environ.get('XDG_SESSION_TYPE') == 'wayland' or bool(os.environ.get('WAYLAND_DISPLAY'))
 MAX_WIDTH = 1280
 KEYS = {
     'enter': 'Return', 'return': 'Return', 'tab': 'Tab', 'escape': 'Escape', 'esc': 'Escape',

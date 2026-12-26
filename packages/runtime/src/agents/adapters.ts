@@ -16,6 +16,13 @@ export type AgentOutputEvent =
   | { type: 'notice'; message: string }
   | { type: 'error'; message: string };
 
+/** An MCP server Eva offers to an agent for one run. */
+export interface AgentMcpServer {
+  configFile: string;
+  /** Tool prefix the agent may call without its own prompt; Eva asks instead. */
+  allow: string;
+}
+
 export interface AgentDefinition {
   id: string;
   name: string;
@@ -30,7 +37,7 @@ export interface AgentDefinition {
   authEnv: string[];
   configHint: string;
   /** Build the argv (after the executable) for one prompt. */
-  buildArgs(input: { prompt: string; sessionId?: string; autonomy?: AutonomyPreset }): string[];
+  buildArgs(input: { prompt: string; sessionId?: string; autonomy?: AutonomyPreset; mcp?: AgentMcpServer }): string[];
   /** Build the argv for the CLI's native interactive terminal UI. */
   buildInteractiveArgs(input: { sessionId?: string }): string[];
   /** Parse one complete stdout line into normalized activity events. */
@@ -234,7 +241,7 @@ function claudePermissionMode(autonomy: AutonomyPreset): string | undefined {
   return 'acceptEdits';
 }
 
-function claudeArgs({ prompt, sessionId, autonomy = 'balanced' }: { prompt: string; sessionId?: string; autonomy?: AutonomyPreset }): string[] {
+function claudeArgs({ prompt, sessionId, autonomy = 'balanced', mcp }: { prompt: string; sessionId?: string; autonomy?: AutonomyPreset; mcp?: AgentMcpServer }): string[] {
   const mode = claudePermissionMode(autonomy);
   return [
     '-p',
@@ -243,6 +250,7 @@ function claudeArgs({ prompt, sessionId, autonomy = 'balanced' }: { prompt: stri
     '--verbose',
     ...(mode ? ['--permission-mode', mode] : []),
     ...(sessionId ? ['--resume', sessionId] : []),
+    ...(mcp ? ['--mcp-config', mcp.configFile, '--allowedTools', mcp.allow] : []),
     // Keeps a prompt that starts with "-" from being read as an option.
     '--',
     prompt,

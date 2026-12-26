@@ -2,7 +2,7 @@
 // task/message persistence; this layer only launches the real CLI and reports
 // what it actually emitted.
 
-import type { AgentDefinition, AgentOutputEvent } from './adapters.js';
+import type { AgentDefinition, AgentMcpServer, AgentOutputEvent } from './adapters.js';
 import { createLineBuffer } from './adapters.js';
 import { AgentProcessManager, AnsiStripper, type AgentProcessResult } from './process.js';
 import type { AutonomyPreset } from '@eva/shared';
@@ -16,6 +16,7 @@ export interface ExternalAgentRunInput {
   sessionId?: string;
   /** The user's autonomy preset, mapped by each adapter to the CLI's own permissions. */
   autonomy?: AutonomyPreset;
+  mcp?: AgentMcpServer;
   onEvent: (event: AgentOutputEvent) => void;
   onStderr?: (chunk: string) => void;
   timeoutMs?: number;
@@ -62,6 +63,7 @@ export class ExternalAgentRunner {
         prompt: input.prompt,
         ...(sessionId ? { sessionId } : {}),
         ...(input.autonomy ? { autonomy: input.autonomy } : {}),
+        ...(input.mcp ? { mcp: input.mcp } : {}),
       }),
       cwd: input.cwd,
       signal: input.signal,
