@@ -273,6 +273,127 @@ describe('git tools', () => {
     const result = await registry.execute('git_checkout', { branch: 'main' }, context);
     expect(result.ok).toBe(true);
   });
+
+  test('initialises a repository in a plain directory once', async () => {
+    const plain = await mkdtemp(path.join(os.tmpdir(), 'eva-tools-init-'));
+    try {
+      const plainExecutor = new LocalExecutor(await manager.add(plain));
+      const created = await registry.execute('git_init', { initialBranch: 'main' }, { executor: plainExecutor });
+      expect(created.ok).toBe(true);
+      expect(created.data as { created: boolean; branch: string }).toMatchObject({ created: true, branch: 'main' });
+      expect((await plainExecutor.exec(['git', 'branch', '--show-current'])).stdout.trim()).toBe('main');
+
+      const again = await registry.execute('git_init', { initialBranch: 'main' }, { executor: plainExecutor });
+      expect(again.ok).toBe(true);
+      expect((again.data as { created: boolean }).created).toBe(false);
+    } finally {
+      await rm(plain, { recursive: true, force: true });
+    }
+  });
+
+  test('adds, repoints and verifies a remote', async () => {
+    const added = await registry.execute('git_remote_set', { name: 'backup', url: bareRemote }, context);
+    expect(added.ok).toBe(true);
+    expect((added.data as { changed: boolean }).changed).toBe(true);
+    expect((await executor.exec(['git', 'remote', 'get-url', 'backup'])).stdout.trim()).toBe(bareRemote);
+
+    const unchanged = await registry.execute('git_remote_set', { name: 'backup', url: bareRemote }, context);
+    expect(unchanged.ok).toBe(true);
+    expect((unchanged.data as { changed: boolean }).changed).toBe(false);
+
+    const repointed = await registry.execute('git_remote_set', { name: 'backup', url: `${bareRemote}/nested` }, context);
+    expect(repointed.ok).toBe(true);
+    expect((await executor.exec(['git', 'remote', 'get-url', 'backup'])).stdout.trim()).toBe(`${bareRemote}/nested`);
+    await executor.exec(['git', 'remote', 'remove', 'backup']);
+  });
+});
+
+describe('github tools', () => {
+  const fakeGh = [
+    '#!/bin/sh',
+    'case "$1" in',
+    '  --version) echo "gh version 2.99.0 (fake)";;',
+    '  auth) echo "Logged in to github.com account octo-demo";;',
+    '  api) echo "octo-demo";;',
+    '  config) echo "ssh";;',
+    '  repo)',
+    '    if [ "$2" = "create" ]; then echo "Created repository $3"; exit 0; fi',
+    '    if [ "$2" = "view" ]; then',
+    "      printf '{\"url\":\"https://github.com/%s\",\"sshUrl\":\"git@github.com:%s.git\",\"isPrivate\":true}\\n' \"$3\" \"$3\"",
+    '      exit 0',
+    '    fi',
+    '    exit 1;;',
+    'esac',
+    'exit 0',
+  ].join('\n');
+
+  test('creates a repository, verifies it and wires the remote', async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), 'eva-fake-gh-'));
+    const previousPath = process.env.PATH;
+    try {
+      await writeFile(path.join(bin, 'gh'), `${fakeGh}\n`, { mode: 0o755 });
+      process.env.PATH = `${bin}:${previousPath ?? ''}`;
+
+      const result = await registry.execute(
+        'github_create_repository',
+        { name: 'eva-demo', private: true, description: 'demo', remote: 'gh-test' },
+        context
+      );
+      expect(result.ok).toBe(true);
+      expect(result.data as Record<string, unknown>).toMatchObject({
+        fullName: 'octo-demo/eva-demo',
+        private: true,
+        remote: 'gh-test',
+      });
+      expect((await executor.exec(['git', 'remote', 'get-url', 'gh-test'])).stdout.trim()).toBe(
+        'git@github.com:octo-demo/eva-demo.git'
+      );
+      await executor.exec(['git', 'remote', 'remove', 'gh-test']);
+    } finally {
+      process.env.PATH = previousPath;
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
+  test('refuses to create a repository when the remote already exists', async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), 'eva-fake-gh-'));
+    const previousPath = process.env.PATH;
+    const log = path.join(bin, 'calls.log');
+    try {
+      await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$@" >> '${log}'\nexit 1\n`, { mode: 0o755 });
+      process.env.PATH = `${bin}:${previousPath ?? ''}`;
+      await executor.exec(['git', 'remote', 'add', 'taken', bareRemote]);
+
+      const result = await registry.execute(
+        'github_create_repository',
+        { name: 'eva-demo', remote: 'taken' },
+        context
+      );
+      expect(result.ok).toBe(false);
+      expect(result.error?.code).toBe('conflict');
+      expect((await executor.exec(['git', 'remote', 'get-url', 'taken'])).stdout.trim()).toBe(bareRemote);
+      expect(await Bun.file(log).exists()).toBe(false);
+    } finally {
+      await executor.exec(['git', 'remote', 'remove', 'taken']);
+      process.env.PATH = previousPath;
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
+  test('fails honestly when the GitHub CLI is missing', async () => {
+    const empty = await mkdtemp(path.join(os.tmpdir(), 'eva-no-gh-'));
+    const previousPath = process.env.PATH;
+    try {
+      process.env.PATH = empty;
+      const result = await registry.execute('github_create_repository', { name: 'eva-demo' }, context);
+      expect(result.ok).toBe(false);
+      expect(result.error?.code).toBe('provider_unavailable');
+      expect(result.error?.hint).toContain('git_remote_set');
+    } finally {
+      process.env.PATH = previousPath;
+      await rm(empty, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('workspace info', () => {

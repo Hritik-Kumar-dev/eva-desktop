@@ -152,7 +152,7 @@ Workspace boundary resolution using `realpath` and nearest existing ancestor, se
 OpenAI-compatible, Anthropic, Gemini and native Ollama adapters; SSE and NDJSON parsing; deterministic model router (main/fast/vision/embedding) that never silently selects a disabled cloud provider.
 
 ### `packages/tools`
-21 tools: `list_files`, `read_file`, `search_code`, `write_file`, `apply_patch` (exact-text, no fuzz), `delete_file`, `run_command` (argv spawn, no shell, env allowlist, process-group kill, timeout/cancel, output caps), `get_workspace_info`, `git_status/diff/log/create_branch/checkout/stage/commit/push`, `github_list_repositories`, `github_create_pr`. Every tool has a schema, category and escalation rule.
+24 tools: `list_files`, `read_file`, `search_code`, `write_file`, `apply_patch` (exact-text, no fuzz), `delete_file`, `run_command` (argv spawn, no shell, env allowlist, process-group kill, timeout/cancel, output caps), `get_workspace_info`, `git_status/diff/log/init/remote_set/create_branch/checkout/stage/commit/push`, `github_list_repositories`, `github_create_repository`, `github_create_pr`. Every tool has a schema, category and escalation rule.
 
 ### `packages/agent`
 Provider-agnostic loop with streaming, tool calls, approval gate, cancellation, verification retries and a system prompt that injects `AGENTS.md` and memories.

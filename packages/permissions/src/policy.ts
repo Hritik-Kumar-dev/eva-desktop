@@ -31,6 +31,7 @@ export const WORKSPACE_WRITE_TOOLS = new Set([
   'run_command',
   'run_tests',
   'run_build',
+  'git_init',
   'git_create_branch',
   'git_checkout',
   'git_stage',
@@ -38,7 +39,12 @@ export const WORKSPACE_WRITE_TOOLS = new Set([
   'git_worktree_create',
 ]);
 
-export const EXTERNAL_TOOLS = new Set(['git_push', 'github_create_pr']);
+export const EXTERNAL_TOOLS = new Set([
+  'git_push',
+  'git_remote_set',
+  'github_create_pr',
+  'github_create_repository',
+]);
 
 export const HIGH_IMPACT_TOOLS = new Set(['delete_file', 'install_dependencies', 'git_force_push']);
 

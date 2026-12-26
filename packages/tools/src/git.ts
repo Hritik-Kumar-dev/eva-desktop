@@ -28,6 +28,45 @@ async function currentBranch(context: ToolContext): Promise<string> {
   return result.stdout.trim();
 }
 
+/** Read a remote URL, or null when the remote does not exist. */
+export async function remoteUrl(context: ToolContext, name: string): Promise<string | null> {
+  const result = await git(context, ['remote', 'get-url', name]);
+  if (result.code !== 0) return null;
+  return result.stdout.trim() || null;
+}
+
+/**
+ * Add or repoint a remote and verify the stored URL. Shared by the remote tool
+ * and repository creation so a created repository is wired up the same way.
+ */
+export async function ensureRemote(
+  context: ToolContext,
+  name: string,
+  url: string
+): Promise<ToolResult> {
+  const existing = await remoteUrl(context, name);
+  if (existing === url) {
+    return ok(`Remote ${name} already points at ${url}`, { name, url, changed: false });
+  }
+
+  const result = existing
+    ? await git(context, ['remote', 'set-url', name, url])
+    : await git(context, ['remote', 'add', name, url]);
+  if (result.code !== 0) {
+    return gitFailure(existing ? `Could not update remote ${name}` : `Could not add remote ${name}`, result);
+  }
+
+  const stored = await remoteUrl(context, name);
+  if (stored !== url) {
+    return fail('verification_failed', `Remote ${name} does not point at ${url} after the update`, stored ?? undefined);
+  }
+  return ok(
+    `${existing ? 'Updated' : 'Added'} remote ${name} → ${url}`,
+    { name, url, changed: true },
+    url
+  );
+}
+
 async function assertCleanOrExplain(context: ToolContext, action: string): Promise<ToolResult | null> {
   const status = await git(context, ['status', '--porcelain']);
   if (status.code !== 0) return gitFailure('Unable to read git status', status);
@@ -128,6 +167,80 @@ export const gitListBranchesTool: ToolDefinition<Record<string, never>> = {
     const branch = await currentBranch(context).catch(() => '');
     return ok('Branches', { branches: result.stdout.split('\n').filter(Boolean), current: branch });
   },
+};
+
+export const gitInitTool: ToolDefinition<{ initialBranch: string }> = {
+  name: 'git_init',
+  description:
+    'Initialise a git repository in the workspace if it is not one already, and report the branch.',
+  category: 'workspace_write',
+  parameters: {
+    type: 'object',
+    properties: {
+      initialBranch: { type: 'string', description: 'Name for the first branch (default main)' },
+    },
+    required: [],
+  },
+  schema: z.object({
+    initialBranch: z.string().min(1).max(200).regex(/^[\w./-]+$/, 'Invalid branch name').default('main'),
+  }),
+  execute: async (args, context) => {
+    const inside = await git(context, ['rev-parse', '--is-inside-work-tree']);
+    if (inside.code === 0 && inside.stdout.trim() === 'true') {
+      // `branch --show-current` also reports the branch of an unborn repository.
+      const current = await git(context, ['branch', '--show-current']);
+      const branch = current.code === 0 ? current.stdout.trim() : '';
+      return ok('The workspace is already a git repository', { created: false, branch });
+    }
+
+    const init = await git(context, ['init', '-b', args.initialBranch]);
+    if (init.code !== 0) return gitFailure('git init failed', init);
+
+    const verify = await git(context, ['rev-parse', '--is-inside-work-tree']);
+    if (verify.code !== 0 || verify.stdout.trim() !== 'true') {
+      return gitFailure('git init did not create a usable repository', init);
+    }
+    return ok(
+      `Initialised a repository on ${args.initialBranch}`,
+      { created: true, branch: args.initialBranch },
+      init.stdout.trim()
+    );
+  },
+  assess: () => ({
+    title: 'Initialise git repository',
+    preview: 'git init',
+    reason: 'Creates a local git repository in the workspace',
+  }),
+};
+
+export const gitRemoteSetTool: ToolDefinition<{ name: string; url: string }> = {
+  name: 'git_remote_set',
+  description:
+    'Add or update a git remote (for example origin) and verify the stored URL, without pushing.',
+  category: 'external',
+  parameters: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Remote name (default origin)' },
+      url: { type: 'string', description: 'Remote URL, e.g. git@github.com:owner/repo.git' },
+    },
+    required: ['url'],
+  },
+  schema: z.object({
+    name: z.string().min(1).max(100).default('origin'),
+    url: z
+      .string()
+      .min(1)
+      .max(500)
+      .refine((value) => !/\s/.test(value), 'Remote URLs cannot contain whitespace'),
+  }),
+  execute: async (args, context) => ensureRemote(context, args.name, args.url),
+  assess: (args) => ({
+    title: 'Set git remote',
+    preview: `${args.name} → ${args.url}`,
+    category: 'external',
+    reason: 'Changes where commits are pushed',
+  }),
 };
 
 export const gitCreateBranchTool: ToolDefinition<{ name: string; base?: string; checkout: boolean }> = {
@@ -398,6 +511,8 @@ export function gitTools(): ToolDefinition[] {
     gitDiffTool,
     gitLogTool,
     gitListBranchesTool,
+    gitInitTool,
+    gitRemoteSetTool,
     gitCreateBranchTool,
     gitCheckoutTool,
     gitStageTool,

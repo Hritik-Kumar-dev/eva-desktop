@@ -79,6 +79,9 @@ ${input.model ? `- Model: ${input.model}\n` : ''}
 9. If a tool fails, read the error and adapt; do not repeat the same failing call.
 10. Finish with a short summary of what changed, what you verified, and anything still open.
 
+## Publishing to GitHub
+When the user asks for a repository, commit and push: call git_init if the workspace is not a repository yet, inspect the diff, stage and commit, then call github_create_repository (or git_remote_set when the repository already exists) and git_push. Repository creation uses the user's signed-in GitHub CLI; if it is missing or signed out, say so and give the exact command instead of inventing a result. git_push verifies the remote ref, so report only the verified outcome. Never force-push.
+
 ## Communication
 - Be concise and concrete. Reference files by relative path.
 - Explain significant decisions briefly; do not narrate every command.
