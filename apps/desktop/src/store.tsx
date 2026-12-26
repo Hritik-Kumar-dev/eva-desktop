@@ -8,6 +8,7 @@ import React, {
   useRef,
 } from 'react';
 import type {
+  AgentInfo,
   ConversationRecord,
   ProviderKind,
   TaskRecord,
@@ -129,6 +130,14 @@ export function AppProvider({ children }: { children: React.ReactNode }): JSX.El
           rpc('agent.list'),
         ]);
 
+      // Without a model for the built-in agent, start on an installed CLI instead.
+      if (settings.agentId === 'native' && !settings.roles.main) {
+        const cli = agentList.agents.find((agent: AgentInfo) => agent.kind === 'external' && agent.installed);
+        if (cli) {
+          settings.agentId = cli.id;
+          await rpc('settings.set', { patch: { agentId: cli.id } });
+        }
+      }
       const quickWorkspace = workspaceList.workspaces.find((workspace: Workspace) =>
         isQuickChatWorkspace(workspace, hello.dataDir)
       );

@@ -1,9 +1,10 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../store.js';
-import { AgentActivity, ApprovalCard, Empty, PageHeader, RichText, copyText, relativeTime } from '../../components.js';
-import { BrandMark, Icon } from '../../components/Icon.js';
+import { AgentActivity, ApprovalCard, RichText, copyText, relativeTime } from '../../components.js';
+import { Icon } from '../../components/Icon.js';
 import { selectableChatModels } from '../../models.js';
-import { VoiceControls } from '../voice/VoiceControls.js';
+import { MicButton, VoiceOrb } from '../voice/VoiceControls.js';
+import { useVoice } from '../voice/useVoice.js';
 import { WorkspaceTools } from '../tools/WorkspaceTools.js';
 import { isQuickChatWorkspace } from '../../workspaces.js';
 import { SelectMenu } from './SelectMenu.js';
@@ -22,15 +23,6 @@ function readStoredNumber(key: string, fallback: number): number {
   }
 }
 
-function readStoredBool(key: string, fallback: boolean): boolean {
-  try {
-    const value = window.localStorage.getItem(key);
-    return value === null ? fallback : value === '1';
-  } catch {
-    return fallback;
-  }
-}
-
 function clampToolsWidth(value: number): number {
   const ceiling = Math.max(320, Math.min(640, window.innerWidth * 0.6));
   return Math.round(Math.min(ceiling, Math.max(320, value)));
@@ -38,6 +30,15 @@ function clampToolsWidth(value: number): number {
 
 const QUICK_SUGGESTIONS = ['Explain this codebase', 'Draft a plan for a new feature', 'Help me write a tricky regex'];
 const PROJECT_SUGGESTIONS = ['Find and fix a bug', 'Add tests for this project', 'Explain the architecture'];
+
+/** A command-line agent cannot stop to ask, so each level means something narrower. */
+const CLI_ACCESS_HINTS = {
+  balanced: 'Edits files; other commands are refused',
+  strict: 'Uses the CLI’s own defaults',
+  trusted: 'Edits files; other commands are refused',
+  'full-access': 'Edits and runs anything, without asking',
+  readonly: 'Looks and plans only',
+} as const;
 
 const AUTONOMY_OPTIONS = [
   { value: 'balanced', label: 'Balanced', hint: 'Approve high-impact actions' },
@@ -47,7 +48,7 @@ const AUTONOMY_OPTIONS = [
   { value: 'readonly', label: 'Read-only', hint: 'No changes allowed' },
 ] as const;
 
-export function ChatView(): JSX.Element {
+export function ChatView({ showTools, onCloseTools }: { showTools: boolean; onCloseTools: () => void }): JSX.Element {
   const {
     state,
     send,
@@ -72,7 +73,7 @@ export function ChatView(): JSX.Element {
     const receive = (event: Event) => { const detail = (event as CustomEvent<{ key: string; text: string }>).detail; setDrafts((all) => ({ ...all, [detail.key]: detail.text })); };
     window.addEventListener('eva-voice-draft', receive); return () => window.removeEventListener('eva-voice-draft', receive);
   }, []);
-  const [showTools, setShowTools] = useState(() => readStoredBool('eva.chat.toolsOpen', true));
+  const voice = useVoice();
   const [toolsWidth, setToolsWidth] = useState(() => clampToolsWidth(readStoredNumber('eva.chat.toolsWidth', 420)));
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -82,12 +83,11 @@ export function ChatView(): JSX.Element {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem('eva.chat.toolsOpen', showTools ? '1' : '0');
       window.localStorage.setItem('eva.chat.toolsWidth', String(toolsWidth));
     } catch {
       // Panel preferences are a convenience; the chat works without them.
     }
-  }, [showTools, toolsWidth]);
+  }, [toolsWidth]);
 
   useEffect(() => {
     const onResize = () => setToolsWidth((value) => clampToolsWidth(value));
@@ -146,6 +146,9 @@ export function ChatView(): JSX.Element {
   const selectedAgent = state.agents.find((agent) => agent.id === selectedAgentId);
   const agentName = selectedAgent?.name ?? (externalMode ? 'External agent' : 'EVA Native');
   const agentInstalled = !externalMode || Boolean(selectedAgent?.installed);
+  const usesAccessLevel = !externalMode || selectedAgentId === 'claude-code' || selectedAgentId === 'kiro-cli';
+  const screenCapable = !externalMode || selectedAgentId === 'claude-code';
+  const screenOn = Boolean(state.settings?.computerControl);
   const agentInteractive = Boolean(selectedAgent?.capabilities.includes('interactive'));
   const agentOptions = useMemo(
     () =>
@@ -249,27 +252,15 @@ export function ChatView(): JSX.Element {
 
   if (!workspace) {
     return (
-      <div className="page narrow">
-        <PageHeader
-          eyebrow="Agent workspace"
-          title="Start with an empty chat, or open a project"
-          description="Open a folder to let Eva read, edit, and run your project."
-        />
-        <Empty
-          icon="spark"
-          title="No project selected"
-          body="Choose a folder to start coding, or start a chat in a separate scratch space."
-          action={
-            <div className="row" style={{ justifyContent: 'center' }}>
-              <button className="primary" onClick={() => void startQuickChat()}>
-                <Icon name="spark" size={14} /> Start empty chat
-              </button>
-              <button onClick={() => void addWorkspace()}>
-                <Icon name="folder" size={14} /> Open project
-              </button>
-            </div>
-          }
-        />
+      <div className="chat">
+        <div className="hello">
+          <VoiceOrb voice={voice} />
+          <h1>Where should we work?</h1>
+          <div className="hello-actions">
+            <button className="primary" onClick={() => void addWorkspace()}><Icon name="folder" size={14} /> Open a project</button>
+            <button onClick={() => void startQuickChat()}>Just chat</button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -282,27 +273,32 @@ export function ChatView(): JSX.Element {
   return (
     <div className={`chat-workspace ${showTools ? 'with-tools' : ''}`}>
     <div className="chat">
-      {!showTools ? (
-        <button className="open-tools" onClick={() => setShowTools(true)} title="Open changes, browser and terminal">
-          <Icon name="panel" size={14} />
-          <span>Tools</span>
-        </button>
-      ) : null}
       <div className="chat-scroll" ref={scrollRef} onScroll={() => {
         const el = scrollRef.current;
         if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
       }}>
         <div className={`chat-inner ${messages.length === 0 && !state.streaming ? 'chat-inner-empty' : ''}`}>
           {messages.length === 0 && !state.streaming ? (
-            <div className="chat-empty">
-              <BrandMark size="large" />
-              <h1>{isQuick ? 'How can I help?' : 'What are we working on?'}</h1>
-              <p>{isQuick ? 'Ask a question or work through an idea.' : <>Describe a task. Eva can read, edit, and run checks in <strong>{workspace.name}</strong>.</>}</p>
-              <div className="chat-suggestions">
+            <div className="hello">
+              <VoiceOrb voice={voice} />
+              <h1>{isQuick ? 'What can I do for you?' : `What should we do in ${workspace.name}?`}</h1>
+              <div className="hello-agents" role="group" aria-label="Choose an agent">
+                {state.agents.filter((agent) => agent.installed).map((agent) => (
+                  <button
+                    key={agent.id}
+                    className={agent.id === selectedAgentId ? 'selected' : ''}
+                    aria-pressed={agent.id === selectedAgentId}
+                    disabled={running || savingAgent}
+                    onClick={() => void chooseAgent(agent.id)}
+                  >
+                    {agent.id === 'native' ? 'Eva' : agent.name}
+                  </button>
+                ))}
+              </div>
+              <div className="hello-ideas">
                 {(isQuick ? QUICK_SUGGESTIONS : PROJECT_SUGGESTIONS).map((suggestion) => (
                   <button
                     key={suggestion}
-                    className="chat-suggestion"
                     onClick={() => {
                       setDraft(suggestion);
                       window.requestAnimationFrame(() => textareaRef.current?.focus());
@@ -317,17 +313,9 @@ export function ChatView(): JSX.Element {
 
           {messages.map((message) => (
             <article key={message.id} className={`message ${message.role}`}>
-              <div className="message-avatar">
-                {message.role === 'user' ? (
-                  <span className="user-avatar">{state.auth.user?.login?.slice(0, 1).toUpperCase() ?? 'Y'}</span>
-                ) : (
-                  <BrandMark size="small" />
-                )}
-              </div>
               <div className="message-content">
                 <div className="message-meta">
                   <span className="message-author">{message.role === 'user' ? 'You' : agentName}</span>
-                  {message.role === 'assistant' ? <span className="message-tag">{externalMode ? 'external agent' : 'agent'}</span> : null}
                 </div>
                 <div className="message-body">
                   <RichText text={message.content} />
@@ -354,7 +342,6 @@ export function ChatView(): JSX.Element {
 
           {state.streaming ? (
             <article className="message assistant streaming">
-              <div className="message-avatar"><BrandMark size="small" /></div>
               <div className="message-content">
                 <div className="message-meta">
                   <span className="message-author">{agentName}</span>
@@ -394,69 +381,6 @@ export function ChatView(): JSX.Element {
         {anotherRun ? <div className="composer-notice">A task is running in this project. <button onClick={() => void openThread(workspace.id)}>View running task</button></div> : null}
         {state.fileChanges.length > 0 ? <div className="composer-notice"><button onClick={() => setNav('changes')}><Icon name="diff" size={14} /> Review {state.fileChanges.length} file changes</button></div> : null}
         <div className={`composer ${running ? 'is-running' : ''} ${draft.trim() ? 'has-content' : ''}`}>
-          <div className="composer-toolbar">
-            <SelectMenu
-              className="composer-chip-agent"
-              label="Active agent"
-              icon="agent"
-              value={selectedAgentId}
-              options={agentOptions}
-              onChange={(value) => void chooseAgent(value)}
-              disabled={running || savingAgent}
-              placeholder={savingAgent ? 'Switching agent…' : agentName}
-              width={360}
-              title={selectedAgent?.description ?? 'Choose the coding agent for this chat'}
-            />
-            <span className="composer-sep" aria-hidden="true" />
-            {externalMode ? (
-              <span
-                className="composer-chip is-static"
-                title={selectedAgent?.configHint ?? `${agentName} manages its own model and authentication.`}
-              >
-                <Icon name="spark" size={13} />
-                <span className="composer-chip-text">Agent-managed model</span>
-              </span>
-            ) : (
-              <SelectMenu
-                label="Active coding model"
-                icon="spark"
-                value={modelDraft}
-                options={modelOptions.map((option) => ({ ...option }))}
-                onChange={(value) => void chooseModel(value)}
-                disabled={running || savingModel || modelOptions.length === 0}
-                placeholder={modelOptions.length === 0 ? 'No model configured' : 'Choose model'}
-                width={340}
-                title={activeModelOption ? `Model: ${activeModelOption.label}` : 'Choose a coding model'}
-              />
-            )}
-            <span className="composer-sep" aria-hidden="true" />
-            {externalMode ? (
-              <span
-                className="composer-chip is-static"
-                title={`${agentName} applies its own permission and approval policy. EVA does not grant it extra access.`}
-              >
-                <Icon name="shield" size={13} />
-                <span className="composer-chip-text">Agent-managed</span>
-              </span>
-            ) : (
-              <SelectMenu
-                label="Permission preset"
-                icon="shield"
-                value={autonomy}
-                options={AUTONOMY_OPTIONS.map((option) => ({ ...option }))}
-                onChange={(value) => void updateSettings({ autonomy: value as 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access' }).catch((reason) => setError(String(reason)))}
-                disabled={running}
-                width={300}
-                title={`Permissions: ${autonomyOption.label} — ${autonomyOption.hint}`}
-              />
-            )}
-            <span className="spacer" />
-            <span className="composer-runtime" title="Commands and files stay on this machine">
-              <span className="composer-runtime-dot" aria-hidden="true" />
-              Local
-            </span>
-          </div>
-
           <textarea
             ref={textareaRef}
             className="composer-input"
@@ -468,7 +392,7 @@ export function ChatView(): JSX.Element {
                 void submit();
               }
             }}
-            placeholder={running ? `${agentName} is working. You can stop the task below…` : externalMode ? `Message ${agentName}…` : 'Describe a change, bug, or task…'}
+            placeholder={running ? `${agentName} is working…` : `Ask ${externalMode ? agentName : 'Eva'} to do something`}
             disabled={running}
             rows={1}
             aria-label={`Message ${agentName}`}
@@ -476,55 +400,82 @@ export function ChatView(): JSX.Element {
           />
 
           <div className="composer-bar">
-            <div className="composer-bar-left">
-              {state.conversationId ? (
-                <button
-                  className="composer-interactive"
-                  onClick={() => {
-                    setTerminalOpen(false);
-                    setInspectorOpen(true);
-                  }}
-                  title="Inspect persisted agent sessions and resume IDs"
-                >
-                  <Icon name="history" size={13} />
-                  Sessions
-                </button>
-              ) : null}
-              {externalMode && agentInstalled && agentInteractive ? (
-                <button
-                  className="composer-interactive"
-                  onClick={() => {
-                    setInspectorOpen(false);
-                    setTerminalOpen(true);
-                  }}
-                  disabled={running || Boolean(anotherRun)}
-                  title={`Open ${agentName} in a real terminal (its own TUI and shortcuts)`}
-                >
-                  <Icon name="terminal" size={13} />
-                  Terminal
-                </button>
-              ) : null}
-              <VoiceControls />
-              <span className="composer-shortcuts" aria-hidden="true">
-                <span className="composer-shortcut"><kbd>Enter</kbd> send</span>
-                <span className="composer-shortcut"><kbd>Shift</kbd><kbd>Enter</kbd> newline</span>
-              </span>
-            </div>
+            <SelectMenu
+              className="composer-chip-agent"
+              label="Agent"
+              icon="agent"
+              value={selectedAgentId}
+              options={agentOptions}
+              onChange={(value) => void chooseAgent(value)}
+              disabled={running || savingAgent}
+              placeholder={savingAgent ? 'Switching…' : agentName}
+              width={340}
+              title={selectedAgent?.description ?? 'Choose the agent for this chat'}
+            />
+            {externalMode ? null : (
+              <SelectMenu
+                label="Model"
+                icon="spark"
+                value={modelDraft}
+                options={modelOptions.map((option) => ({ ...option }))}
+                onChange={(value) => void chooseModel(value)}
+                disabled={running || savingModel || modelOptions.length === 0}
+                placeholder={modelOptions.length === 0 ? 'No model' : 'Choose model'}
+                width={340}
+                title={activeModelOption ? `Model: ${activeModelOption.label}` : 'Choose a model'}
+              />
+            )}
+            {usesAccessLevel ? (
+              <SelectMenu
+                label="Access level"
+                icon="shield"
+                value={autonomy}
+                options={AUTONOMY_OPTIONS.map((option) => ({ ...option, ...(externalMode ? { hint: CLI_ACCESS_HINTS[option.value] } : {}) }))}
+                onChange={(value) => void updateSettings({ autonomy: value as 'readonly' | 'strict' | 'balanced' | 'trusted' | 'full-access' }).catch((reason) => setError(String(reason)))}
+                disabled={running}
+                width={300}
+                title={`Access: ${autonomyOption.label}`}
+              />
+            ) : null}
+            {screenCapable && state.settings?.computerControlSupported ? (
+              <button
+                className={`toggle-chip ${screenOn ? 'on' : ''}`}
+                aria-pressed={screenOn}
+                disabled={running}
+                onClick={() => void updateSettings({ computerControl: !screenOn }).catch((reason) => setError(String(reason)))}
+                title={screenOn ? 'Eva may ask to use your screen. Screenshots go to the model.' : 'Let Eva see your screen, click and type'}
+              >
+                <Icon name="monitor" size={14} /> Screen
+              </button>
+            ) : null}
+            {state.conversationId && externalMode ? (
+              <button className="text-button" onClick={() => { setTerminalOpen(false); setInspectorOpen(true); }}>Sessions</button>
+            ) : null}
+            {externalMode && agentInstalled && agentInteractive ? (
+              <button
+                className="text-button"
+                onClick={() => { setInspectorOpen(false); setTerminalOpen(true); }}
+                disabled={running || Boolean(anotherRun)}
+                title={`Open ${agentName} in a terminal`}
+              >
+                Terminal
+              </button>
+            ) : null}
             <span className="spacer" />
+            <MicButton voice={voice} />
             {running ? (
-              <button className="composer-stop" onClick={() => void cancel()} title="Stop the running task">
-                <Icon name="stop" size={13} />
-                Stop
+              <button className="round-button stop" onClick={() => void cancel()} title="Stop" aria-label="Stop the running task">
+                <Icon name="stop" size={14} />
               </button>
             ) : (
               <button
-                className="composer-send"
+                className="round-button send"
                 onClick={() => void submit()}
                 disabled={!draft.trim() || savingModel || savingAgent || Boolean(anotherRun) || !agentInstalled || (!externalMode && !mainRole)}
-                title={!draft.trim() ? 'Type a message to send' : `Send to ${agentName} (Enter)`}
+                title={`Send to ${agentName} (Enter)`}
+                aria-label="Send"
               >
-                <Icon name="send" size={14} />
-                Send
+                <Icon name="send" size={15} />
               </button>
             )}
           </div>
@@ -565,7 +516,7 @@ export function ChatView(): JSX.Element {
         }}
       />
     ) : null}
-    {showTools ? <WorkspaceTools key={workspace.id} workspaceId={workspace.id} width={toolsWidth} onClose={() => setShowTools(false)} /> : null}
+    {showTools ? <WorkspaceTools key={workspace.id} workspaceId={workspace.id} width={toolsWidth} onClose={onCloseTools} /> : null}
     </div>
   );
 }

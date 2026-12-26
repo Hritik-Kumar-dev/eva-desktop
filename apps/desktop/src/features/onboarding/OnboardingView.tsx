@@ -17,6 +17,19 @@ export function OnboardingView(): JSX.Element {
   const selected = models.find((model) => model.value === selectedModel) ?? (models.length === 1 ? models[0] : undefined);
   const workspace = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
 
+  const cli = state.agents.find((agent) => agent.kind === 'external' && agent.installed);
+
+  const useCli = async () => {
+    if (!cli) return;
+    setBusy(true);
+    try {
+      if (!state.activeWorkspaceId) await startQuickChat();
+      await updateSettings({ agentId: cli.id, onboardingComplete: true });
+      setNav('chat');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setBusy(false); }
+  };
+
   const finish = async (later = false) => {
     setBusy(true);
     setError('');
@@ -40,6 +53,12 @@ export function OnboardingView(): JSX.Element {
         <div className="setup-heading"><BrandMark /><span className="brand-name">Eva</span></div>
         <h1 className="page-title">Connect a model. Start working.</h1>
         <p className="muted">Use a local model or your own API key. GitHub is optional and can be connected in Settings.</p>
+        {cli ? (
+          <div className="setup-project">
+            <div><strong>{cli.name} is installed</strong><div className="hint">Use it with the login you already have. No API key needed.</div></div>
+            <button className="primary" onClick={() => void useCli()} disabled={busy}>Use {cli.name}</button>
+          </div>
+        ) : null}
         <ProviderForm compact onSaved={(providerId, model) => { if (model) setSelectedModel(`${providerId}::${model}`); }} />
         {models.length > 0 ? <Field label="Coding model">
           <select value={selected?.value ?? ''} onChange={(event) => setSelectedModel(event.target.value)} disabled={busy}>

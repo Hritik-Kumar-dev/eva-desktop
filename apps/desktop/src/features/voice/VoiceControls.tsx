@@ -1,38 +1,46 @@
-import React, { useEffect, useState } from 'react';
-import { onEvaEvent, rpc } from '../../services/ipc.js';
+import React from 'react';
+import { Icon } from '../../components/Icon.js';
+import { tapVoice, voiceLabel, type Voice } from './useVoice.js';
 
-export function VoiceControls(): JSX.Element {
-  const [status, setStatus] = useState('idle');
-  const [message, setMessage] = useState('');
-  useEffect(() => {
-    let cancelled = false; let unlisten: (() => void) | undefined;
-    void onEvaEvent((event) => {
-      if (event.type === 'voice.state') { setStatus(event.state); setMessage(event.message ?? ''); }
-    }).then((fn) => { if (cancelled) fn(); else unlisten = fn; });
-    void rpc('voice.status', {}).then((value) => { if (!cancelled) { setStatus(value.state); setMessage(value.message); } }).catch(() => {});
-    return () => { cancelled = true; unlisten?.(); };
-  }, []);
-  const listening = status === 'listening';
-  const transcribing = status === 'transcribing';
-  const installing = status === 'installing';
-  const busy = transcribing || installing;
-  const label = listening ? 'Listening…' : transcribing ? 'Transcribing…' : installing ? 'Preparing…' : 'Talk';
-  const hint = message || (listening ? 'Press your voice shortcut or this button again to send.' : transcribing ? 'Turning your recording into text.' : installing ? 'Setting up local speech engines.' : 'Press your voice shortcut to start or stop listening');
-  return <div className={`voice-controls ${listening ? 'listening' : ''}`}>
-    <button className={`voice-talk ${listening ? 'primary is-listening' : ''} ${busy ? 'is-busy' : ''}`}
-      onClick={() => void rpc('voice.toggle', {}).catch((e) => { setStatus('error'); setMessage(String(e)); })}
-      disabled={busy} title={hint}
-      aria-label={listening ? 'Stop listening and send' : transcribing ? 'Transcribing voice input' : installing ? 'Preparing local voice' : 'Start voice input'}
-      aria-pressed={listening} aria-busy={busy}>
-      {busy
-        ? <span className="spinner small" aria-hidden="true" />
-        : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>}
-      <span className="voice-talk-label">{label}</span>
-      {listening ? <span className="voice-recording-dot" aria-hidden="true" /> : null}
-    </button>
-    {status === 'speaking' ? <button onClick={() => void rpc('voice.stopSpeaking', {})} aria-label="Stop speaking">Mute reply</button> : null}
-    {listening || transcribing ? <button onClick={() => void rpc('voice.cancel', {})} aria-label={listening ? 'Discard the recording' : 'Cancel transcription'}>Cancel</button> : null}
-    {status === 'error' ? <span className="voice-error" role="alert" title={message}>{message}</span> : null}
-    <span className="sr-only" role="status" aria-live="polite">{listening || busy ? label : ''}</span>
-  </div>;
+const BUSY = new Set(['transcribing', 'installing']);
+
+export function MicButton({ voice }: { voice: Voice }): JSX.Element {
+  return (
+    <>
+      {voice.state === 'listening' || voice.state === 'transcribing' ? (
+        <button className="text-button" onClick={() => void voice.cancel()}>Discard</button>
+      ) : null}
+      <button
+        className={`round-button mic is-${voice.state}`}
+        onClick={() => tapVoice(voice)}
+        disabled={BUSY.has(voice.state) || (voice.enabled && !voice.ready) || !voice.canRecord}
+        title={!voice.canRecord ? 'Install FFmpeg to use the microphone' : voiceLabel(voice)}
+        aria-label={voiceLabel(voice)}
+      >
+        {BUSY.has(voice.state) ? <span className="spinner small" /> : <Icon name={voice.state === 'speaking' ? 'volume-off' : 'mic'} size={16} />}
+      </button>
+    </>
+  );
+}
+
+/** The large talk button on an empty chat, plus whatever voice still needs. */
+export function VoiceOrb({ voice }: { voice: Voice }): JSX.Element {
+  const needsSetup = !voice.ready && voice.state !== 'installing';
+  return (
+    <div className="orb-block">
+      <button
+        className={`orb is-${voice.state}`}
+        onClick={() => (needsSetup ? void voice.setUpLocal() : tapVoice(voice))}
+        disabled={BUSY.has(voice.state) || !voice.canRecord}
+        aria-label={needsSetup ? 'Set up voice' : voiceLabel(voice)}
+      >
+        <Icon name="mic" size={30} />
+      </button>
+      <p className="orb-label" role="status">
+        {!voice.canRecord ? 'Install FFmpeg to talk to Eva.' : needsSetup ? 'Tap to set up voice' : voiceLabel(voice)}
+      </p>
+      {needsSetup && voice.canRecord ? <p className="orb-note">Downloads speech models once, then runs on your computer.</p> : null}
+      {voice.error ? <p className="orb-note danger-text" role="alert">{voice.error}</p> : null}
+    </div>
+  );
 }

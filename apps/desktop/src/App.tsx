@@ -3,6 +3,7 @@ import { useApp, type Nav } from './store.js';
 import { BrandMark, Icon, type IconName } from './components/Icon.js';
 import { StatusDot } from './components.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
+import { useVoice } from './features/voice/useVoice.js';
 import { WorkspaceTools } from './features/tools/WorkspaceTools.js';
 import { ChatView } from './features/chat/ChatView.js';
 import { ThreadsView } from './features/threads/ThreadsView.js';
@@ -66,57 +67,20 @@ const TITLES: Record<Nav, string> = {
 };
 
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
-const PRIMARY_NAV = new Set<Nav>(['chat', 'threads', 'browser', 'terminal', 'tasks', 'projects']);
-const PRIMARY_ITEMS = NAV_ITEMS.filter((item) => PRIMARY_NAV.has(item.id));
-const MORE_ITEMS = NAV_ITEMS.filter((item) => !PRIMARY_NAV.has(item.id));
-
-function readCollapsed(): boolean {
+function readFlag(key: string, fallback: boolean): boolean {
   try {
-    return window.localStorage.getItem('eva.shell.collapsed') === '1';
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === '1';
   } catch {
-    return false;
+    return fallback;
   }
 }
 
-function writeCollapsed(value: boolean): void {
+function writeFlag(key: string, value: boolean): void {
   try {
-    window.localStorage.setItem('eva.shell.collapsed', value ? '1' : '0');
+    window.localStorage.setItem(key, value ? '1' : '0');
   } catch {
-    // The shell still works when localStorage is unavailable.
-  }
-}
-
-function readSidebarWidth(): number {
-  try {
-    const value = Number(window.localStorage.getItem('eva.shell.sidebarWidth'));
-    return Number.isFinite(value) && value > 0 ? Math.min(360, Math.max(196, value)) : 232;
-  } catch {
-    return 232;
-  }
-}
-
-function writeSidebarWidth(value: number): void {
-  try {
-    window.localStorage.setItem('eva.shell.sidebarWidth', String(value));
-  } catch {
-    // The shell still works when localStorage is unavailable.
-  }
-}
-
-function readClosedGroups(): Set<string> {
-  try {
-    const value = JSON.parse(window.localStorage.getItem('eva.shell.closedGroups') ?? '[]');
-    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function writeClosedGroups(value: Set<string>): void {
-  try {
-    window.localStorage.setItem('eva.shell.closedGroups', JSON.stringify([...value]));
-  } catch {
-    // The shell still works when localStorage is unavailable.
+    // Panel preferences are a convenience; the shell works without them.
   }
 }
 
@@ -170,152 +134,101 @@ export function App(): JSX.Element {
   return <DesktopShell />;
 }
 
-function DesktopShell(): JSX.Element {
-  const { state, setNav, dismiss, selectWorkspace, clearMessages, startQuickChat,
-    openConversation, openThread, deleteConversation } = useApp();
-  const [collapsed, setCollapsed] = useState(readCollapsed);
-  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
-  const [closedGroups, setClosedGroups] = useState<Set<string>>(readClosedGroups);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => writeCollapsed(collapsed), [collapsed]);
-  useEffect(() => writeSidebarWidth(sidebarWidth), [sidebarWidth]);
-  useEffect(() => writeClosedGroups(closedGroups), [closedGroups]);
+const FOOT_ITEMS = NAV_ITEMS.filter((item) => ['tasks', 'threads', 'source-control', 'github'].includes(item.id));
 
-  const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = sidebarWidth;
-    document.body.classList.add('panel-resizing');
-    const move = (moveEvent: PointerEvent) => {
-      setSidebarWidth(Math.min(360, Math.max(196, Math.round(startWidth + moveEvent.clientX - startX))));
-    };
-    const stop = () => {
-      document.body.classList.remove('panel-resizing');
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    window.addEventListener('pointercancel', stop);
-  };
+function DesktopShell(): JSX.Element {
+  const { state, setNav, dismiss, selectWorkspace, clearMessages, startQuickChat, addWorkspace,
+    openConversation, openThread, deleteConversation } = useApp();
+  const voice = useVoice();
+  const [sidebarOpen, setSidebarOpen] = useState(() => readFlag('eva.shell.sidebar', true));
+  const [toolsOpen, setToolsOpen] = useState(() => readFlag('eva.shell.tools', false));
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => writeFlag('eva.shell.sidebar', sidebarOpen), [sidebarOpen]);
+  useEffect(() => writeFlag('eva.shell.tools', toolsOpen), [toolsOpen]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey)) return;
       // Ctrl+K and friends belong to the shell while the terminal has focus.
       if (event.ctrlKey && (event.target as HTMLElement | null)?.closest?.('.xterm')) return;
       if (event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen(true); }
-      if (event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); setCollapsed((value) => !value); }
+      if (event.key.toLowerCase() === 'b') { event.preventDefault(); setSidebarOpen((value) => !value); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const workspace = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])]
-    .find((item) => item.id === state.activeWorkspaceId);
+  const everyWorkspace = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])];
+  const workspace = everyWorkspace.find((item) => item.id === state.activeWorkspaceId);
   const isCodeView = state.nav === 'files' || state.nav === 'source-control';
   const activeConversation = state.conversations.find((conversation) => conversation.id === state.conversationId);
-  const headerTitle =
-    state.nav === 'chat'
-      ? activeConversation?.title ?? (workspace ? 'New conversation' : 'Chat')
-      : TITLES[state.nav];
-  const activeAgentId = state.agentId || state.settings?.agentId || 'native';
-  const activeAgent = state.agents.find((agent) => agent.id === activeAgentId);
-  const agentName = activeAgent?.name ?? (activeAgentId === 'native' ? 'EVA Native' : 'Agent');
-  const headerStatus = state.busy ? 'Working' : state.status?.running ? 'Ready' : 'Offline';
-  const projectGroups = useMemo(() => {
-    const workspaces = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])];
+  const headerTitle = state.nav === 'chat' ? activeConversation?.title ?? 'New chat' : TITLES[state.nav];
+
+  // Every project is listed, with its chats (and those of its worktrees) under it.
+  const projects = useMemo(() => {
     const groups = new Map<string, { id: string; name: string; chats: typeof state.conversations }>();
+    for (const project of state.workspaces) groups.set(project.id, { id: project.id, name: project.name, chats: [] });
     for (const chat of state.conversations) {
-      const workspace = workspaces.find((item) => item.id === chat.workspaceId);
-      const parent = workspace?.worktree ? workspaces.find((item) => item.id === workspace.worktree?.parentId) : workspace;
-      const id = parent?.id ?? chat.workspaceId;
-      if (!groups.has(id)) groups.set(id, { id, name: parent?.name ?? 'Archived project', chats: [] });
+      const owner = everyWorkspace.find((item) => item.id === chat.workspaceId);
+      const id = owner?.worktree?.parentId ?? chat.workspaceId;
+      if (!groups.has(id)) {
+        const name = id === state.quickWorkspace?.id ? 'Chats' : everyWorkspace.find((item) => item.id === id)?.name ?? 'Archived project';
+        groups.set(id, { id, name, chats: [] });
+      }
       groups.get(id)!.chats.push(chat);
     }
     return [...groups.values()];
   }, [state.workspaces, state.worktreeThreads, state.quickWorkspace, state.conversations]);
-  const renderNavItem = (item: NavEntry) => (
-    <button key={item.id} className={`nav-item ${state.nav === item.id ? 'active' : ''}`}
-      onClick={() => setNav(item.id)} title={item.label} aria-label={item.label}
-      aria-current={state.nav === item.id ? 'page' : undefined}>
-      <Icon name={item.icon} size={16} />{!collapsed ? <span className="nav-label">{item.label}</span> : null}
-      {item.id === 'threads' && Object.keys(state.runs).length > 0 ? <span className="nav-count">{Object.keys(state.runs).length}</span> : null}
-      {item.id === 'changes' && state.fileChanges.length > 0 ? <span className="nav-count">{state.fileChanges.length}</span> : null}
-    </button>
-  );
-  const showMore = collapsed || moreOpen || !PRIMARY_NAV.has(state.nav) && state.nav !== 'settings';
-  const newTask = () => { if (!state.busy) { clearMessages(); setNav('chat'); } };
+
+  const newChat = () => { if (!state.busy) { clearMessages(); setNav('chat'); } };
+  const newChatIn = async (id: string) => {
+    await selectWorkspace(id);
+    clearMessages();
+    setNav('chat');
+  };
 
   return (
     <>
-      <div
-        className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}
-        style={collapsed ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}
-      >
-        <aside className="sidebar" aria-label="Primary navigation">
-          <div className="sidebar-brand">
-            <button className="brand-button" onClick={() => setNav('chat')} aria-label="Eva home">
-              <BrandMark />{!collapsed ? <span className="brand-name">Eva</span> : null}
-            </button>
-            <button className="icon-button sidebar-collapse" onClick={() => setCollapsed(!collapsed)}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-              <Icon name={collapsed ? 'chevron-right' : 'chevron-left'} size={15} />
-            </button>
-          </div>
-          <div className="sidebar-actions">
-            <button className="new-task-button" onClick={newTask} disabled={state.busy} title="New chat">
-              <Icon name="plus" size={15} />{!collapsed ? 'New chat' : null}
-            </button>
-          </div>
-          <nav className="sidebar-nav">
-            <div className="nav-group">
-              {PRIMARY_ITEMS.map(renderNavItem)}
-              {!collapsed ? (
-                <button className="nav-item nav-more" onClick={() => setMoreOpen(!showMore)} aria-expanded={showMore}>
-                  <Icon name={showMore ? 'chevron-down' : 'chevron-right'} size={16} />
-                  <span className="nav-label">More</span>
-                  {!showMore && state.fileChanges.length > 0 ? <span className="nav-count">{state.fileChanges.length}</span> : null}
-                </button>
-              ) : null}
-              {showMore ? MORE_ITEMS.map(renderNavItem) : null}
+      <div className={`shell ${sidebarOpen ? '' : 'no-sidebar'}`}>
+        {sidebarOpen ? (
+          <aside className="rail" aria-label="Projects and chats">
+            <div className="rail-head">
+              <button className="rail-brand" onClick={() => setNav('chat')}><BrandMark size="small" /> Eva</button>
+              <button className="icon-button" onClick={() => setPaletteOpen(true)} title="Search (Ctrl+K)" aria-label="Search">
+                <Icon name="search" size={15} />
+              </button>
             </div>
-          </nav>
-          {!collapsed ? (
-            <section className="sidebar-recent" aria-label="Recent conversations">
-              <div className="sidebar-section-head"><span>Recent chats</span></div>
-              {state.conversations.length === 0 ? <div className="sidebar-empty">Your conversations appear here.</div> : null}
-              {projectGroups.map((group) => (
-                <details
-                  className="recent-project"
-                  key={group.id}
-                  open={!closedGroups.has(group.id)}
-                  onToggle={(event) => {
-                    const open = event.currentTarget.open;
-                    setClosedGroups((prev) => {
-                      if (open === !prev.has(group.id)) return prev;
-                      const next = new Set(prev);
-                      if (open) next.delete(group.id);
-                      else next.add(group.id);
-                      return next;
-                    });
-                  }}
-                >
-                  <summary><Icon name="folder" size={13} /><span className="truncate">{group.name}</span><span className="recent-count">{group.chats.length}</span></summary>
-                  {group.chats.map((conversation) => {
+            <button className="rail-new" onClick={newChat} disabled={state.busy}><Icon name="edit" size={15} /> New chat</button>
+            <div className="rail-scroll">
+              <div className="rail-label">
+                <span>Projects</span>
+                <button className="icon-button" onClick={() => void addWorkspace()} title="Open a project" aria-label="Open a project">
+                  <Icon name="plus" size={13} />
+                </button>
+              </div>
+              {projects.length === 0 ? <button className="rail-empty" onClick={() => void addWorkspace()}>Open a folder to get started</button> : null}
+              {projects.map((project) => (
+                <div className="rail-project" key={project.id}>
+                  <div className="rail-project-head">
+                    <button className={project.id === state.activeWorkspaceId ? 'current' : ''} onClick={() => void selectWorkspace(project.id)}>
+                      <Icon name="folder" size={14} /><span className="truncate">{project.name}</span>
+                    </button>
+                    <button className="icon-button rail-hover" onClick={() => void newChatIn(project.id)}
+                      title={`New chat in ${project.name}`} aria-label={`New chat in ${project.name}`}>
+                      <Icon name="plus" size={13} />
+                    </button>
+                  </div>
+                  {project.chats.map((conversation) => {
                     const label = conversation.title || 'Untitled chat';
                     const busy = state.runs[conversation.workspaceId]?.conversationId === conversation.id;
                     return (
-                      <div key={conversation.id} className="recent-row">
-                        <button className={`recent-item ${conversation.id === state.conversationId ? 'active' : ''}`}
-                          onClick={() => void openConversation(conversation.id)} title={conversation.title}>
-                          <Icon name="agent" size={13} /><span className="recent-title">{label}</span>
+                      <div key={conversation.id} className={`rail-chat ${conversation.id === state.conversationId ? 'active' : ''}`}>
+                        <button onClick={() => void openConversation(conversation.id)} title={conversation.title}>
                           {busy ? <StatusDot status="busy" /> : null}
+                          <span className="truncate">{label}</span>
                         </button>
-                        <button className="recent-delete icon-button" disabled={busy}
-                          title={busy ? 'Stop the running task before deleting this chat' : 'Delete chat'}
-                          aria-label={`Delete ${label}`}
+                        <button className="icon-button rail-hover" disabled={busy} aria-label={`Delete ${label}`}
+                          title={busy ? 'Stop the running task first' : 'Delete chat'}
                           onClick={() => {
                             if (window.confirm(`Delete “${label}”? Its messages and task history are removed.`)) {
                               void deleteConversation(conversation.id);
@@ -326,73 +239,52 @@ function DesktopShell(): JSX.Element {
                       </div>
                     );
                   })}
-                </details>
+                </div>
               ))}
-            </section>
-          ) : null}
-          <div className="sidebar-foot">
-            <button className="nav-item" onClick={() => setNav('settings')} title="Settings" aria-label="Settings">
-              <Icon name="settings" size={16} />{!collapsed ? <span>Settings</span> : null}
-            </button>
-            <div className="status-line">
-              <StatusDot status={state.status?.running ? 'ok' : 'bad'} />
-              {!collapsed ? <span>{state.status?.running ? 'Local runtime connected' : 'Runtime disconnected'}</span> : null}
             </div>
-          </div>
-        </aside>
-        {!collapsed ? (
-          <div
-            className="sidebar-resizer"
-            style={{ left: sidebarWidth - 3 }}
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize sidebar"
-            tabIndex={0}
-            onPointerDown={startSidebarResize}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') setSidebarWidth((value) => Math.max(196, value - 16));
-              if (event.key === 'ArrowRight') setSidebarWidth((value) => Math.min(360, value + 16));
-            }}
-          />
+            <div className="rail-foot">
+              {FOOT_ITEMS.map((item) => (
+                <button key={item.id} className={`icon-button ${state.nav === item.id ? 'active' : ''}`}
+                  onClick={() => setNav(item.id)} title={item.label} aria-label={item.label}>
+                  <Icon name={item.icon} size={15} />
+                </button>
+              ))}
+              <span className="spacer" />
+              <StatusDot status={state.status?.running ? 'ok' : 'bad'} />
+              <button className={`icon-button ${state.nav === 'settings' ? 'active' : ''}`} onClick={() => setNav('settings')} title="Settings" aria-label="Settings">
+                <Icon name="settings" size={15} />
+              </button>
+            </div>
+          </aside>
         ) : null}
         <main className="main">
-          <header className="topbar">
-            <div className="topbar-heading">
-              <span className="breadcrumb-current">{headerTitle}</span>
-              {workspace && state.nav !== 'projects' ? (
-                <button
-                  className="topbar-project"
-                  onClick={() => setNav('projects')}
-                  title="Switch project"
-                >
-                  <Icon name="folder" size={12} />
-                  <span>{workspace.name}</span>
-                  {workspace.git.isRepository && workspace.git.hasUncommittedChanges ? (
-                    <span className="dirty-mark" aria-label="Uncommitted changes" />
-                  ) : null}
-                </button>
-              ) : null}
-            </div>
+          <header className="head">
+            <button className="icon-button" onClick={() => setSidebarOpen(!sidebarOpen)} title="Sidebar (Ctrl+B)" aria-label="Toggle sidebar">
+              <Icon name="panel" size={15} />
+            </button>
+            {state.nav !== 'chat' ? (
+              <button className="text-button" onClick={() => setNav('chat')}><Icon name="chevron-left" size={13} /> Chat</button>
+            ) : null}
+            <span className="head-title truncate">{headerTitle}</span>
+            {workspace ? <span className="head-project truncate">{workspace.name}</span> : null}
             <span className="spacer" />
-            <span className="topbar-agent" title={`Active agent: ${agentName}`}>
-              <Icon name="agent" size={13} />
-              <span className="topbar-agent-name">{agentName}</span>
-              <span className={`topbar-agent-kind ${activeAgent?.kind === 'external' ? 'is-external' : ''}`}>
-                {activeAgent?.kind === 'external' ? 'external' : 'native'}
-              </span>
-            </span>
-            <span className="topbar-status" title={`Runtime ${headerStatus.toLowerCase()}`}>
-              <span className={`topbar-status-dot ${state.busy ? 'is-busy' : state.status?.running ? 'is-ready' : 'is-offline'}`} />
-              {headerStatus}
-            </span>
             {state.approvals.length > 0 ? <button className="approval-jump" onClick={() => {
               const approval = state.approvals[0];
               if (approval) void openThread(approval.workspaceId);
             }}>{state.approvals.length} awaiting approval</button> : null}
+            <button className="icon-button" aria-pressed={voice.enabled} onClick={() => void voice.setEnabled(!voice.enabled)}
+              title={voice.enabled ? 'Spoken replies are on' : 'Spoken replies are off'} aria-label="Spoken replies">
+              <Icon name={voice.enabled ? 'volume' : 'volume-off'} size={16} />
+            </button>
+            {state.nav === 'chat' && workspace ? (
+              <button className={`text-button ${toolsOpen ? 'on' : ''}`} aria-pressed={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+                <Icon name="diff" size={14} /> Changes{state.fileChanges.length > 0 ? <span className="count">{state.fileChanges.length}</span> : null}
+              </button>
+            ) : null}
           </header>
           <div className={`content ${isCodeView ? 'workbench-content' : ''}`}>
             <ErrorBoundary key={state.nav}>
-            {state.nav === 'chat' ? <ChatView /> : null}
+            {state.nav === 'chat' ? <ChatView showTools={toolsOpen} onCloseTools={() => setToolsOpen(false)} /> : null}
             {state.nav === 'browser' || state.nav === 'terminal' ? workspace ? <WorkspaceTools key={`${state.nav}-${workspace.id}`} workspaceId={workspace.id} initial={state.nav} /> : <div className="tools-empty">Open a project or start an empty chat first.</div> : null}
             {state.nav === 'threads' ? <ThreadsView /> : null}
             {isCodeView ? <Workbench mode={state.nav === 'source-control' ? 'source-control' : 'explorer'} /> : null}
@@ -413,7 +305,7 @@ function DesktopShell(): JSX.Element {
         onWorkspace={(id) => { void selectWorkspace(id); setPaletteOpen(false); }}
         onConversation={(id) => { void openConversation(id); setPaletteOpen(false); }}
         onThread={(id) => { void openThread(id); setPaletteOpen(false); }}
-        onNewTask={() => { newTask(); setPaletteOpen(false); }}
+        onNewTask={() => { newChat(); setPaletteOpen(false); }}
         onQuickChat={() => { void startQuickChat(); setPaletteOpen(false); }} /> : null}
     </>
   );
