@@ -132,8 +132,12 @@ interface ModelTurn {
   providerContent?: unknown[];
 }
 
-/** Provider blocks are only replayable within this turn, so they never leave it. */
-function withoutProviderContent(message: LlmMessage): LlmMessage {
+/** Provider blocks and screenshots live only for this turn, so they never leave it. */
+function withoutTransient(message: LlmMessage): LlmMessage {
+  if (message.role === 'tool' && message.images) {
+    const { images: _images, ...rest } = message;
+    return rest;
+  }
   if (message.role !== 'assistant' || !message.providerContent) return message;
   const { providerContent: _dropped, ...rest } = message;
   return rest;
@@ -208,7 +212,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
     { role: 'user', content: options.userMessage },
   ];
 
-  const transcript = () => messages.map(withoutProviderContent);
+  const transcript = () => messages.map(withoutTransient);
   const checkpoint = () => options.onCheckpoint?.(transcript().slice(1));
   checkpoint();
   const toolSpecs = tools.toLlmTools();
@@ -449,7 +453,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
         continue;
       }
 
-      const result = await tools.execute(call.name, call.args, {
+      const { images, ...result }: ToolResult = await tools.execute(call.name, call.args, {
         ...toolContext,
         signal,
         onOutput: (stream, chunk) => onEvent?.({ type: 'tool_output', callId: call.id, stream, chunk }),
@@ -460,6 +464,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
         toolCallId: call.id,
         name: call.name,
         content: serialiseToolResult(result),
+        ...(images?.length ? { images } : {}),
       });
       checkpoint();
       toolHistory.push({ name: call.name, args: call.args, ok: result.ok });

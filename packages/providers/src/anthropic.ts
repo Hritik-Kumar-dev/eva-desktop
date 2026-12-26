@@ -24,7 +24,11 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 type AnthropicBlock =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
-  | { type: 'tool_result'; tool_use_id: string; content: string };
+  | { type: 'tool_result'; tool_use_id: string; content: string | ToolResultPart[] };
+
+type ToolResultPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
 /** A response block as received, kept so it can be replayed unchanged. */
 type ResponseBlock = { type: string; [key: string]: any };
@@ -64,7 +68,15 @@ function toAnthropicMessages(messages: LlmMessage[]): {
       const block: AnthropicBlock = {
         type: 'tool_result',
         tool_use_id: message.toolCallId,
-        content: message.content,
+        content: message.images?.length
+          ? [
+              { type: 'text', text: message.content },
+              ...message.images.map((image) => ({
+                type: 'image' as const,
+                source: { type: 'base64' as const, media_type: image.mediaType, data: image.data },
+              })),
+            ]
+          : message.content,
       };
       const last = output[output.length - 1];
       if (last && last.role === 'user' && last.content.every((item) => item.type === 'tool_result')) {

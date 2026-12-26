@@ -42,7 +42,7 @@ import { LocalExecutor } from './executor.js';
 import { WorkspaceManager, parseGitHubRemote } from './workspace.js';
 import { createSecretStore, type SecretStore } from './secrets.js';
 import { createGitHubBridge } from './githubBridge.js';
-import { createCodingRegistry } from '@eva/tools';
+import { createCodingRegistry, ComputerSession, computerControlSupported, computerTools } from '@eva/tools';
 import { buildSystemPrompt, runAgentTurn } from '@eva/agent';
 import { log } from './log.js';
 import { prepareHistory } from './context.js';
@@ -625,6 +625,10 @@ export class EvaRuntime {
 
   private deviceInfo(): { name: string; platform: string } {
     return { name: os.hostname(), platform: `${os.type()} ${os.release()}` };
+  }
+
+  private computerControlEnabled(): boolean {
+    return this.db.getPreference<boolean>('computer.enabled', false);
   }
 
   private autonomy(): AutonomyPreset {
@@ -1324,6 +1328,8 @@ export class EvaRuntime {
           roles: this.db.getModelRoles(),
           agentId: this.db.getPreference<string>('agent.default', 'native'),
           onboardingComplete: this.db.getPreference<boolean>('onboarding.complete', false),
+          computerControl: this.computerControlEnabled(),
+          computerControlSupported: computerControlSupported(),
         };
       case 'settings.set': {
         const patch = params.patch as Record<string, unknown>;
@@ -1337,6 +1343,9 @@ export class EvaRuntime {
         if (patch.allowCloud !== undefined) {
           this.db.setPreference('providers.allowCloud', Boolean(patch.allowCloud));
           this.router.update({ allowCloud: Boolean(patch.allowCloud) });
+        }
+        if (patch.computerControl !== undefined) {
+          this.db.setPreference('computer.enabled', Boolean(patch.computerControl));
         }
         if (patch.onboardingComplete !== undefined) {
           this.db.setPreference('onboarding.complete', Boolean(patch.onboardingComplete));
@@ -1877,6 +1886,10 @@ export class EvaRuntime {
     providerId?: string;
   }): Promise<void> {
     const { task, workspace, conversationId, controller } = input;
+    const computer =
+      this.computerControlEnabled() && computerControlSupported()
+        ? new ComputerSession({ tokenFile: path.join(this.dataDir, 'screen-portal-token') })
+        : undefined;
 
     try {
       const executor = new LocalExecutor(workspace, { fullAccess: input.autonomy === 'full-access' });
@@ -1930,6 +1943,7 @@ export class EvaRuntime {
       const registry = createCodingRegistry();
       for (const tool of this.browser.tools(workspace.id)) registry.register(tool);
       for (const tool of await this.mcp.tools()) registry.register(tool);
+      if (computer) for (const tool of computerTools(computer)) registry.register(tool);
       registry.register({
         name: 'recall_conversation', category: 'read',
         description: 'Search the complete saved history of this conversation for older goals, decisions, code, and tool results, including work before a restart or model change.',
@@ -2002,6 +2016,8 @@ export class EvaRuntime {
           ...(github ? { github } : {}),
         },
         history: prepareHistory(input.history),
+        // Working an interface takes many small steps.
+        ...(computer ? { maxIterations: 60 } : {}),
         onCheckpoint: (messages) => {
           // Keep the complete archive, not the compacted prompt passed to the model.
           const currentUser = messages.findLastIndex((message) => message.role === 'user' && message.content === input.content);
@@ -2225,6 +2241,7 @@ export class EvaRuntime {
       this.db.addTaskEvent(task.id, 'task.failed', eva.toJSON());
       this.emit({ type: 'task.failed', taskId: task.id, code: eva.code, message: eva.message });
     } finally {
+      computer?.close();
       this.running.delete(task.id);
       this.approvals.cancelTask(task.id);
     }

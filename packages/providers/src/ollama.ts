@@ -39,7 +39,11 @@ function toOllamaMessages(messages: LlmMessage[]): unknown[] {
       return payload;
     }
     if (message.role === 'tool') {
-      return { role: 'tool', content: message.content };
+      return {
+        role: 'tool',
+        content: message.content,
+        ...(message.images?.length ? { images: message.images.map((image) => image.data) } : {}),
+      };
     }
     return { role: message.role, content: message.content };
   });

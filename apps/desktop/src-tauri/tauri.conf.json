@@ -40,7 +40,7 @@
     "resources": ["binaries/*"],
     "linux": {
       "deb": {
-        "depends": ["libsecret-tools", "ffmpeg", "python3-venv"],
+        "depends": ["libsecret-tools", "ffmpeg", "python3-venv", "python3-gi", "gir1.2-gtk-3.0", "xdotool"],
         "desktopTemplate": "eva.desktop"
       }
     },

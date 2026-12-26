@@ -20,3 +20,4 @@ export function codingTools(): ToolDefinition[] {
 export function createCodingRegistry(): ToolRegistry {
   return new ToolRegistry(codingTools());
 }
+export * from './computer.js';

@@ -20,6 +20,12 @@ export interface LlmToolCall {
   signature?: string;
 }
 
+export interface LlmImage {
+  mediaType: 'image/jpeg' | 'image/png';
+  /** Base64 without a data: prefix. */
+  data: string;
+}
+
 export type LlmMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string }
@@ -34,7 +40,8 @@ export type LlmMessage =
        */
       providerContent?: unknown[];
     }
-  | { role: 'tool'; toolCallId: string; name: string; content: string };
+  /** `images` live only for the turn that captured them and are never persisted. */
+  | { role: 'tool'; toolCallId: string; name: string; content: string; images?: LlmImage[] };
 
 export interface LlmRequest {
   model: string;

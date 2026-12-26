@@ -310,7 +310,11 @@ describe('provider content', () => {
       },
     };
     const registry = new ToolRegistry();
-    registry.register(fakeTool('read_file', 'read'));
+    registry.register({
+      ...fakeTool('read_file', 'read'),
+      execute: async () => ({ ok: true, summary: 'seen', images: [{ mediaType: 'image/jpeg', data: 'c2VjcmV0LXNjcmVlbg==' }] }),
+    } as ToolDefinition);
+    const events: AgentEvent[] = [];
     const result = await runAgentTurn({
       provider,
       providerId: 'p',
@@ -324,8 +328,12 @@ describe('provider content', () => {
       autonomy: 'balanced',
       gate: { request: async () => ({ granted: true }) },
       onCheckpoint: (messages) => saved.push(JSON.stringify(messages)),
+      onEvent: (event) => events.push(event),
     });
     expect(requests[1]!.messages.find((message) => message.role === 'assistant')).toMatchObject({ providerContent: thinking });
     expect(saved.join('') + JSON.stringify(result.messages)).not.toContain('providerContent');
+    expect(requests[1]!.messages.find((message) => message.role === 'tool')).toHaveProperty('images');
+    // Screenshots reach the model, but not storage or the UI.
+    expect(saved.join('') + JSON.stringify([result.messages, events])).not.toContain('c2VjcmV0LXNjcmVlbg==');
   });
 });

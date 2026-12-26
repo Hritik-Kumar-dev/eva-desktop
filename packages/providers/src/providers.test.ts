@@ -432,3 +432,32 @@ async function collectEvents(stream: AsyncGenerator<LlmStreamEvent>): Promise<Ll
   for await (const event of stream) events.push(event);
   return events;
 }
+
+describe('tool result images', () => {
+  const messages: LlmRequest['messages'] = [
+    { role: 'user', content: 'look' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 'a', name: 'x', args: {} }, { id: 'b', name: 'x', args: {} }] },
+    { role: 'tool', toolCallId: 'a', name: 'x', content: 'one', images: [{ mediaType: 'image/jpeg', data: 'AAAA' }] },
+    { role: 'tool', toolCallId: 'b', name: 'x', content: 'two' },
+  ];
+  const capture = async (make: (fetchImpl: typeof fetch) => { stream(r: LlmRequest): AsyncGenerator<LlmStreamEvent> }) => {
+    let body: any;
+    const adapter = make(fakeFetch((_url, init) => {
+      body = JSON.parse(String(init?.body));
+      return new Response('nope', { status: 400 });
+    }));
+    await collectEvents(adapter.stream({ model: 'm', messages })).catch(() => undefined);
+    return body;
+  };
+
+  test('anthropic puts them inside the tool_result', async () => {
+    const body = await capture((fetch) => new AnthropicAdapter('m', { fetch }));
+    expect(body.messages[2].content[0].content[1].source.data).toBe('AAAA');
+  });
+
+  test('openai sends them after the whole batch of tool replies', async () => {
+    const body = await capture((fetch) => new OpenAiCompatibleAdapter('openai', 'm', { fetch }));
+    expect(body.messages.map((message: any) => message.role)).toEqual(['user', 'assistant', 'tool', 'tool', 'user']);
+    expect(body.messages[4].content[1].image_url.url).toBe('data:image/jpeg;base64,AAAA');
+  });
+});

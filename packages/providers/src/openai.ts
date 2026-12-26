@@ -4,6 +4,7 @@
 import { EvaError } from '@eva/shared';
 import {
   DEFAULT_BASE_URLS,
+  type LlmImage,
   type LlmMessage,
   type LlmRequest,
   type LlmStreamEvent,
@@ -32,7 +33,30 @@ interface OpenAiChunk {
 }
 
 function toOpenAiMessages(messages: LlmMessage[]): unknown[] {
-  return messages.map((message) => {
+  // The API accepts images only in user messages, and no other message may sit
+  // between the replies to one batch of tool calls.
+  let images: LlmImage[] = [];
+  return messages.flatMap((message, index) => {
+    const payload = toOpenAiMessage(message);
+    if (message.role !== 'tool') return [payload];
+    images.push(...(message.images ?? []));
+    if (messages[index + 1]?.role === 'tool' || images.length === 0) return [payload];
+    const attached = images;
+    images = [];
+    return [
+      payload,
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Images returned by the tool calls above:' },
+          ...attached.map((image) => ({ type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.data}` } })),
+        ],
+      },
+    ];
+  });
+}
+
+function toOpenAiMessage(message: LlmMessage): unknown {
     if (message.role === 'assistant') {
       const payload: Record<string, unknown> = { role: 'assistant', content: message.content || null };
       if (message.toolCalls?.length) {
@@ -48,7 +72,6 @@ function toOpenAiMessages(messages: LlmMessage[]): unknown[] {
       return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
     }
     return { role: message.role, content: message.content };
-  });
 }
 
 export class OpenAiCompatibleAdapter implements ProviderAdapter {

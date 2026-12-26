@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 import type { ApprovalCategory, Workspace } from '@eva/shared';
 import type { BoundaryResult } from '@eva/permissions';
-import type { JsonSchema, LlmToolSpec } from '@eva/providers';
+import type { JsonSchema, LlmImage, LlmToolSpec } from '@eva/providers';
 
 export interface ExecOptions {
   cwd?: string;
@@ -135,6 +135,8 @@ export interface ToolResult<T = unknown> {
   error?: ToolFailure;
   /** Truncated display text for the transcript. */
   preview?: string;
+  /** Shown to the model for this turn only; never persisted or sent to the UI. */
+  images?: LlmImage[];
 }
 
 export interface ToolDescription {

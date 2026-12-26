@@ -196,6 +196,26 @@ export function SettingsView(): JSX.Element {
       <VoiceSettings />
       <McpSettings />
       <div className="card">
+        <div className="card-title">Screen control</div>
+        <div className="col">
+          <label className="row" style={{ cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              style={{ width: 'auto' }}
+              disabled={!state.settings?.computerControlSupported}
+              checked={state.settings?.computerControl ?? false}
+              onChange={(event) => void attempt(() => updateSettings({ computerControl: event.target.checked }))}
+            />
+            <span>Let Eva see your screen, click and type</span>
+          </label>
+          <div className="hint">
+            {state.settings?.computerControlSupported
+              ? 'Ask by typing or by voice, for example “open my calendar”. Eva asks once per task before it starts, and again before anything it judges to send, pay or delete. Screenshots go to your model provider and are not masked, so close private windows first. Press Stop to take back control. Needs a model that reads images; external coding agents cannot use it.'
+              : 'Available on Linux with Python 3 for now.'}
+          </div>
+        </div>
+      </div>
+      <div className="card">
         <div className="card-title">Autonomy and privacy</div>
         <div className="col">
           <Field label="Autonomy preset" hint="Full access allows tools, filesystem access, commands and connected services without approval, using your operating-system account permissions.">

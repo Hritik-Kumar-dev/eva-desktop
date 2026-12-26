@@ -53,6 +53,8 @@ export interface Settings {
   roles: Record<string, { providerId: string; model: string }>;
   agentId: string;
   onboardingComplete: boolean;
+  computerControl?: boolean;
+  computerControlSupported?: boolean;
 }
 
 export interface State {

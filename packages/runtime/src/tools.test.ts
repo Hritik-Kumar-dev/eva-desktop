@@ -405,3 +405,28 @@ describe('workspace info', () => {
     expect((result.data as Workspace).project.instructionFiles).toContain('AGENTS.md');
   });
 });
+
+describe('screen control tools', () => {
+  test('refuse to act until access was granted, and sensitive actions always ask', async () => {
+    const { ComputerSession, computerTools } = await import('@eva/tools');
+    const { decide } = await import('@eva/permissions');
+    const sent: unknown[] = [];
+    const session = new ComputerSession();
+    session.send = async (command) => {
+      sent.push(command);
+      return { ok: true, data: 'aGk=', width: 1280, height: 720 };
+    };
+    const tools = new Map(computerTools(session).map((tool) => [tool.name, tool]));
+    const call = (name: string, args: unknown) => tools.get(name)!.execute(args as never, {} as never);
+
+    expect((await call('computer_click', { x: 1, y: 1 })).ok).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect((await call('computer_start', {})).images).toHaveLength(1);
+    expect((await call('computer_click', { x: 1, y: 1, button: 'left', count: 1 })).ok).toBe(true);
+
+    expect(decide(tools.get('computer_start')!.category, 'readonly')).toBe('deny');
+    expect(decide(tools.get('computer_start')!.category, 'trusted')).toBe('ask');
+    const send = tools.get('computer_click')!.assess!({ sensitive: 'Send the email' } as never, {} as never) as { destructive: boolean };
+    expect(decide('workspace_write', 'trusted', send)).toBe('ask');
+  });
+});

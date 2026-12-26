@@ -17,7 +17,8 @@ import { parseSse } from './sse.js';
 type GeminiPart =
   | { text: string; thoughtSignature?: string }
   | { functionCall: { name: string; args: Record<string, unknown> }; thoughtSignature?: string }
-  | { functionResponse: { name: string; response: Record<string, unknown> } };
+  | { functionResponse: { name: string; response: Record<string, unknown> } }
+  | { inlineData: { mimeType: string; data: string } };
 
 function toGeminiContents(messages: LlmMessage[]): {
   systemInstruction?: { parts: GeminiPart[] };
@@ -50,7 +51,10 @@ function toGeminiContents(messages: LlmMessage[]): {
     if (message.role === 'tool') {
       contents.push({
         role: 'user',
-        parts: [{ functionResponse: { name: message.name, response: { content: message.content } } }],
+        parts: [
+          { functionResponse: { name: message.name, response: { content: message.content } } },
+          ...(message.images ?? []).map((image) => ({ inlineData: { mimeType: image.mediaType, data: image.data } })),
+        ],
       });
       continue;
     }
