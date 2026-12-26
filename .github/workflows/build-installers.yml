@@ -123,15 +123,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          if [ -z "$(ls -A dist)" ]; then
+          # Artifacts with several bundle types keep their per-type folders.
+          mapfile -t files < <(find dist -type f)
+          if [ "${#files[@]}" -eq 0 ]; then
             echo "No installers were downloaded for $TAG" >&2
             exit 1
           fi
-          ls -lh dist
+          ls -lh "${files[@]}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" "${files[@]}" --clobber
           else
-            gh release create "$TAG" dist/* \
+            gh release create "$TAG" "${files[@]}" \
               --title "Eva $TAG" \
               --generate-notes \
               --prerelease \
