@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, type Nav } from './store.js';
 import { BrandMark, Icon, type IconName } from './components/Icon.js';
 import { StatusDot } from './components.js';
+import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { WorkspaceTools } from './features/tools/WorkspaceTools.js';
 import { ChatView } from './features/chat/ChatView.js';
 import { ThreadsView } from './features/threads/ThreadsView.js';
@@ -65,6 +66,9 @@ const TITLES: Record<Nav, string> = {
 };
 
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
+const PRIMARY_NAV = new Set<Nav>(['chat', 'threads', 'browser', 'terminal', 'tasks', 'projects']);
+const PRIMARY_ITEMS = NAV_ITEMS.filter((item) => PRIMARY_NAV.has(item.id));
+const MORE_ITEMS = NAV_ITEMS.filter((item) => !PRIMARY_NAV.has(item.id));
 
 function readCollapsed(): boolean {
   try {
@@ -173,6 +177,7 @@ function DesktopShell(): JSX.Element {
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [closedGroups, setClosedGroups] = useState<Set<string>>(readClosedGroups);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => writeCollapsed(collapsed), [collapsed]);
   useEffect(() => writeSidebarWidth(sidebarWidth), [sidebarWidth]);
   useEffect(() => writeClosedGroups(closedGroups), [closedGroups]);
@@ -198,6 +203,8 @@ function DesktopShell(): JSX.Element {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey)) return;
+      // Ctrl+K and friends belong to the shell while the terminal has focus.
+      if (event.ctrlKey && (event.target as HTMLElement | null)?.closest?.('.xterm')) return;
       if (event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen(true); }
       if (event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); setCollapsed((value) => !value); }
     };
@@ -217,7 +224,6 @@ function DesktopShell(): JSX.Element {
   const activeAgent = state.agents.find((agent) => agent.id === activeAgentId);
   const agentName = activeAgent?.name ?? (activeAgentId === 'native' ? 'EVA Native' : 'Agent');
   const headerStatus = state.busy ? 'Working' : state.status?.running ? 'Ready' : 'Offline';
-  const primaryNav: Nav[] = ['chat', 'threads', 'browser', 'terminal', 'tasks', 'projects'];
   const projectGroups = useMemo(() => {
     const workspaces = [...state.workspaces, ...state.worktreeThreads, ...(state.quickWorkspace ? [state.quickWorkspace] : [])];
     const groups = new Map<string, { id: string; name: string; chats: typeof state.conversations }>();
@@ -230,6 +236,16 @@ function DesktopShell(): JSX.Element {
     }
     return [...groups.values()];
   }, [state.workspaces, state.worktreeThreads, state.quickWorkspace, state.conversations]);
+  const renderNavItem = (item: NavEntry) => (
+    <button key={item.id} className={`nav-item ${state.nav === item.id ? 'active' : ''}`}
+      onClick={() => setNav(item.id)} title={item.label} aria-label={item.label}
+      aria-current={state.nav === item.id ? 'page' : undefined}>
+      <Icon name={item.icon} size={16} />{!collapsed ? <span className="nav-label">{item.label}</span> : null}
+      {item.id === 'threads' && Object.keys(state.runs).length > 0 ? <span className="nav-count">{Object.keys(state.runs).length}</span> : null}
+      {item.id === 'changes' && state.fileChanges.length > 0 ? <span className="nav-count">{state.fileChanges.length}</span> : null}
+    </button>
+  );
+  const showMore = collapsed || moreOpen || !PRIMARY_NAV.has(state.nav) && state.nav !== 'settings';
   const newTask = () => { if (!state.busy) { clearMessages(); setNav('chat'); } };
 
   return (
@@ -255,14 +271,15 @@ function DesktopShell(): JSX.Element {
           </div>
           <nav className="sidebar-nav">
             <div className="nav-group">
-              {NAV_ITEMS.filter((item) => primaryNav.includes(item.id)).map((item) => (
-                <button key={item.id} className={`nav-item ${state.nav === item.id ? 'active' : ''}`}
-                  onClick={() => setNav(item.id)} title={item.label} aria-current={state.nav === item.id ? 'page' : undefined}>
-                  <Icon name={item.icon} size={16} />{!collapsed ? <span className="nav-label">{item.label}</span> : null}
-                  {item.id === 'threads' && Object.keys(state.runs).length > 0 ? <span className="nav-count">{Object.keys(state.runs).length}</span> : null}
-                  {item.id === 'changes' && state.fileChanges.length > 0 ? <span className="nav-count">{state.fileChanges.length}</span> : null}
+              {PRIMARY_ITEMS.map(renderNavItem)}
+              {!collapsed ? (
+                <button className="nav-item nav-more" onClick={() => setMoreOpen(!showMore)} aria-expanded={showMore}>
+                  <Icon name={showMore ? 'chevron-down' : 'chevron-right'} size={16} />
+                  <span className="nav-label">More</span>
+                  {!showMore && state.fileChanges.length > 0 ? <span className="nav-count">{state.fileChanges.length}</span> : null}
                 </button>
-              ))}
+              ) : null}
+              {showMore ? MORE_ITEMS.map(renderNavItem) : null}
             </div>
           </nav>
           {!collapsed ? (
@@ -374,6 +391,7 @@ function DesktopShell(): JSX.Element {
             }}>{state.approvals.length} awaiting approval</button> : null}
           </header>
           <div className={`content ${isCodeView ? 'workbench-content' : ''}`}>
+            <ErrorBoundary key={state.nav}>
             {state.nav === 'chat' ? <ChatView /> : null}
             {state.nav === 'browser' || state.nav === 'terminal' ? workspace ? <WorkspaceTools key={`${state.nav}-${workspace.id}`} workspaceId={workspace.id} initial={state.nav} /> : <div className="tools-empty">Open a project or start an empty chat first.</div> : null}
             {state.nav === 'threads' ? <ThreadsView /> : null}
@@ -384,6 +402,7 @@ function DesktopShell(): JSX.Element {
             {state.nav === 'tasks' ? <TasksView /> : null}
             {state.nav === 'github' ? <GitHubView /> : null}
             {state.nav === 'settings' ? <SettingsView /> : null}
+            </ErrorBoundary>
           </div>
         </main>
       </div>
@@ -514,6 +533,10 @@ function CommandPalette({
   }, [items, query]);
 
   useEffect(() => setActive(0), [query]);
+  // Arrow keys must not move the highlight out of sight.
+  useEffect(() => {
+    document.querySelector('.palette-item.active')?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
   const select = (item: PaletteItem | undefined) => {
     if (!item) return;

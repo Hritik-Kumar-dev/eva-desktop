@@ -13,8 +13,8 @@
   --border-subtle: #191d23;
   --text: #eceef2;
   --text-dim: #9ba3ae;
-  --text-faint: #69727e;
-  --text-ghost: #4d5661;
+  --text-faint: #858f9c;
+  --text-ghost: #6a7480;
 
   --accent: #8fe0c1;
   --accent-strong: #b8f5df;
@@ -2222,4 +2222,11 @@ body.panel-resizing .app { transition: none; }
 @media (max-width: 620px) {
   .conversation-inspector { width: 100%; border-left: 0; }
   .inspector-summary { grid-template-columns: minmax(0, 1fr); }
+}
+
+.view-error { display: grid; justify-items: start; align-content: center; gap: 10px; margin: auto; max-width: 420px; padding: 24px; overflow-wrap: anywhere; }
+.nav-more { color: var(--text-faint); }
+.sidebar-nav { overflow-y: auto; min-height: 0; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
