@@ -289,3 +289,43 @@ describe('verification gate', () => {
     expect(result.verified).toBe(false);
   });
 });
+
+describe('provider content', () => {
+  test('is replayed within the turn and never persisted', async () => {
+    const requests: LlmRequest[] = [];
+    const saved: string[] = [];
+    const thinking = [{ type: 'thinking', thinking: '', signature: 'sig' }];
+    const provider: ProviderAdapter = {
+      ...scriptedProvider([]).provider,
+      async *stream(request: LlmRequest): AsyncGenerator<LlmStreamEvent> {
+        requests.push(structuredClone({ ...request, signal: undefined, tools: undefined }));
+        if (requests.length === 1) {
+          yield { type: 'tool_call', call: { id: '1', name: 'read_file', args: {} } };
+          yield { type: 'provider_content', content: thinking };
+          yield { type: 'done', reason: 'tool_calls' };
+        } else {
+          yield { type: 'text', text: 'Done.' };
+          yield { type: 'done', reason: 'stop' };
+        }
+      },
+    };
+    const registry = new ToolRegistry();
+    registry.register(fakeTool('read_file', 'read'));
+    const result = await runAgentTurn({
+      provider,
+      providerId: 'p',
+      model: 'm',
+      role: 'main',
+      routeReason: 'test',
+      systemPrompt: 's',
+      tools: registry,
+      toolContext,
+      userMessage: 'go',
+      autonomy: 'balanced',
+      gate: { request: async () => ({ granted: true }) },
+      onCheckpoint: (messages) => saved.push(JSON.stringify(messages)),
+    });
+    expect(requests[1]!.messages.find((message) => message.role === 'assistant')).toMatchObject({ providerContent: thinking });
+    expect(saved.join('') + JSON.stringify(result.messages)).not.toContain('providerContent');
+  });
+});

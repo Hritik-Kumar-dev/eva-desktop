@@ -4,7 +4,7 @@ import { GeminiAdapter } from './gemini.js';
 import { OllamaAdapter } from './ollama.js';
 import { OpenAiCompatibleAdapter } from './openai.js';
 import { ModelRouter, type RegisteredProvider } from './router.js';
-import { collectStream, type LlmRequest, type ProviderConfig } from './types.js';
+import { collectStream, type LlmRequest, type LlmStreamEvent, type ProviderConfig } from './types.js';
 import { ndjsonResponse, sseResponse } from './sse.js';
 import { EvaError } from '@eva/shared';
 
@@ -142,7 +142,7 @@ describe('anthropic adapter', () => {
       apiKey: 'key',
       fetch: fakeFetch((_url, init) => {
         body = JSON.parse(String(init?.body));
-        return sseResponse(['data: {"type":"message_stop"}\n\n']);
+        return sseResponse(['data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n']);
       }),
     });
     await collectStream(
@@ -350,3 +350,85 @@ describe('model router', () => {
     expect(router.select({ complexity: 'simple' })).toMatchObject({ model: 'tiny', role: 'fast' });
   });
 });
+
+describe('anthropic adapter: thinking, errors and refusals', () => {
+  const sse = (...events: unknown[]) => sseResponse(events.map((event) => `data: ${JSON.stringify(event)}\n\n`));
+  const stop = (stop_reason: string) => ({ type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 3 } });
+
+  test('replays thinking blocks unchanged and keeps a late system note in place', async () => {
+    const sent: any[] = [];
+    const adapter = new AnthropicAdapter('claude-opus-5-6', {
+      apiKey: 'sk-ant-not-real',
+      fetch: fakeFetch((_url, init) => {
+        sent.push({ body: JSON.parse(String(init?.body)), headers: init?.headers });
+        return sse(
+          { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } },
+          { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'read_file', input: {} } },
+          { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":"a"}' } },
+          stop('tool_use')
+        );
+      }),
+    });
+    const first = await collectEvents(adapter.stream({ ...request, model: 'claude-opus-5-6' }));
+    const replay = first.find((event) => event.type === 'provider_content') as { content: unknown[] };
+    await collectEvents(
+      adapter.stream({
+        ...request,
+        model: 'claude-opus-5-6',
+        messages: [
+          { role: 'system', content: 'system prompt' },
+          { role: 'user', content: 'go' },
+          { role: 'assistant', content: '', providerContent: replay.content },
+          { role: 'tool', toolCallId: 't1', name: 'read_file', content: 'x' },
+          { role: 'system', content: 'run the tests' },
+        ],
+      })
+    );
+    expect(sent[1].body.system).toBe('system prompt');
+    expect(sent[1].body.messages[1].content).toEqual([
+      { type: 'thinking', thinking: '', signature: 'sig' },
+      { type: 'tool_use', id: 't1', name: 'read_file', input: { path: 'a' } },
+    ]);
+    expect(sent[1].body.messages.at(-1).content[0].text).toContain('run the tests');
+    expect(sent[0].body.fallbacks).toBe('default');
+    expect(sent[0].headers['anthropic-beta']).toBe('server-side-fallback-2026-07-01');
+  });
+
+  test('a mid-stream error or a truncated stream is not reported as success', async () => {
+    const failing = new AnthropicAdapter('claude-haiku-5-5', {
+      fetch: fakeFetch(() => sse({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })),
+    });
+    await expect(collectEvents(failing.stream(request))).rejects.toThrow('Overloaded');
+    const truncated = new AnthropicAdapter('claude-haiku-5-5', {
+      fetch: fakeFetch(() => sse({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'half' } })),
+    });
+    await expect(collectEvents(truncated.stream(request))).rejects.toThrow('before it was complete');
+  });
+
+  test('a refusal runs no tools, and gateways get no beta fields', async () => {
+    let body: any;
+    const adapter = new AnthropicAdapter('claude-opus-5-6', {
+      baseUrl: 'https://gateway.example/v1/',
+      fetch: fakeFetch((url, init) => {
+        expect(String(url)).toBe('https://gateway.example/v1/messages');
+        body = JSON.parse(String(init?.body));
+        return sse(
+          { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'write_file', input: {} } },
+          stop('refusal')
+        );
+      }),
+    });
+    const events = await collectEvents(adapter.stream(request));
+    expect(events.some((event) => event.type === 'tool_call')).toBe(false);
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'refusal' });
+    expect(body.fallbacks).toBeUndefined();
+    expect(body.cache_control).toBeUndefined();
+  });
+});
+
+async function collectEvents(stream: AsyncGenerator<LlmStreamEvent>): Promise<LlmStreamEvent[]> {
+  const events: LlmStreamEvent[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}

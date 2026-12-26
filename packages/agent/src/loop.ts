@@ -125,6 +125,20 @@ function serialiseToolResult(result: ToolResult): string {
   return `${text.slice(0, MAX_TOOL_CONTENT_CHARS)}\n…[tool output truncated]`;
 }
 
+interface ModelTurn {
+  text: string;
+  toolCalls: LlmToolCall[];
+  reason: string;
+  providerContent?: unknown[];
+}
+
+/** Provider blocks are only replayable within this turn, so they never leave it. */
+function withoutProviderContent(message: LlmMessage): LlmMessage {
+  if (message.role !== 'assistant' || !message.providerContent) return message;
+  const { providerContent: _dropped, ...rest } = message;
+  return rest;
+}
+
 async function collectTurn(
   provider: ProviderAdapter,
   request: {
@@ -136,7 +150,8 @@ async function collectTurn(
     signal?: AbortSignal;
   },
   onEvent?: (event: AgentEvent) => void
-): Promise<{ text: string; toolCalls: LlmToolCall[]; reason: string }> {
+): Promise<ModelTurn> {
+  let providerContent: unknown[] | undefined;
   let text = '';
   const toolCalls: LlmToolCall[] = [];
   let reason = 'other';
@@ -158,6 +173,9 @@ async function collectTurn(
           completionTokens: event.completionTokens,
         });
         break;
+      case 'provider_content':
+        providerContent = event.content;
+        break;
       case 'done':
         reason = event.reason;
         break;
@@ -166,7 +184,7 @@ async function collectTurn(
     }
   }
 
-  return { text, toolCalls, reason };
+  return { text, toolCalls, reason, ...(providerContent ? { providerContent } : {}) };
 }
 
 export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnResult> {
@@ -190,7 +208,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
     { role: 'user', content: options.userMessage },
   ];
 
-  const checkpoint = () => options.onCheckpoint?.(messages.slice(1));
+  const transcript = () => messages.map(withoutProviderContent);
+  const checkpoint = () => options.onCheckpoint?.(transcript().slice(1));
   checkpoint();
   const toolSpecs = tools.toLlmTools();
   const toolHistory: VerifiableToolCall[] = [];
@@ -218,10 +237,10 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
 
   for (; iterations < maxIterations; iterations++) {
     if (isAborted(signal)) {
-      return { text: '', messages, toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
+      return { text: '', messages: transcript(), toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
     }
 
-    let turn: { text: string; toolCalls: LlmToolCall[]; reason: string };
+    let turn: ModelTurn;
     try {
       turn = await collectTurn(
         provider,
@@ -243,15 +262,20 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
       );
     } catch (error) {
       if (isAborted(signal)) {
-        return { text: '', messages, toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
+        return { text: '', messages: transcript(), toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
       }
       throw EvaError.from(error);
     }
 
     if (isAborted(signal)) {
-      return { text: turn.text, messages, toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
+      return { text: turn.text, messages: transcript(), toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
     }
 
+    if (turn.reason === 'refusal') {
+      throw new EvaError('provider_unavailable', 'The model declined this request.', {
+        hint: 'Rephrase the request or switch to another model.',
+      });
+    }
     if (turn.reason === 'length') {
       throw new EvaError('provider_unavailable', 'The model response reached its output limit. Try a smaller task or increase the output limit.');
     }
@@ -260,7 +284,11 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
     }
 
     if (turn.toolCalls.length === 0) {
-      messages.push({ role: 'assistant', content: turn.text });
+      messages.push({
+        role: 'assistant',
+        content: turn.text,
+        ...(turn.providerContent ? { providerContent: turn.providerContent } : {}),
+      });
       checkpoint();
 
       if (verify && turn.text) {
@@ -281,7 +309,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
 
       return {
         text: turn.text,
-        messages,
+        messages: transcript(),
         toolCalls: toolHistory,
         changedFiles: [...changedFiles],
         verification,
@@ -295,12 +323,13 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<AgentTurnR
       role: 'assistant',
       content: turn.text,
       toolCalls: turn.toolCalls,
+      ...(turn.providerContent ? { providerContent: turn.providerContent } : {}),
     });
 
     checkpoint();
     for (const call of turn.toolCalls) {
       if (isAborted(signal)) {
-        return { text: turn.text, messages, toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
+        return { text: turn.text, messages: transcript(), toolCalls: toolHistory, changedFiles: [...changedFiles], verification, usage, cancelled: true, iterations };
       }
 
       const definition = tools.get(call.name);

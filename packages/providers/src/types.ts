@@ -23,7 +23,17 @@ export interface LlmToolCall {
 export type LlmMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string; toolCalls?: LlmToolCall[] }
+  | {
+      role: 'assistant';
+      content: string;
+      toolCalls?: LlmToolCall[];
+      /**
+       * The provider's own content blocks, replayed verbatim by the adapter that
+       * produced them (Anthropic thinking blocks). Valid only within the turn that
+       * produced it: never persist it.
+       */
+      providerContent?: unknown[];
+    }
   | { role: 'tool'; toolCallId: string; name: string; content: string };
 
 export interface LlmRequest {
@@ -39,13 +49,14 @@ export type LlmStreamEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; call: LlmToolCall }
   | { type: 'usage'; promptTokens?: number; completionTokens?: number }
-  | { type: 'done'; reason: 'stop' | 'tool_calls' | 'length' | 'other' };
+  | { type: 'provider_content'; content: unknown[] }
+  | { type: 'done'; reason: 'stop' | 'tool_calls' | 'length' | 'refusal' | 'other' };
 
 export interface LlmResponse {
   text: string;
   toolCalls: LlmToolCall[];
   usage?: { promptTokens?: number; completionTokens?: number };
-  finishReason: 'stop' | 'tool_calls' | 'length' | 'other';
+  finishReason: 'stop' | 'tool_calls' | 'length' | 'refusal' | 'other';
 }
 
 export interface ProviderTestResult {
@@ -123,7 +134,11 @@ export async function collectStream(
     if (event.type === 'text') text += event.text;
     else if (event.type === 'tool_call') toolCalls.push(event.call);
     else if (event.type === 'usage') {
-      usage = { promptTokens: event.promptTokens, completionTokens: event.completionTokens };
+      // Providers may report the two counts in separate events.
+      usage = {
+        promptTokens: event.promptTokens ?? usage?.promptTokens,
+        completionTokens: event.completionTokens ?? usage?.completionTokens,
+      };
     } else if (event.type === 'done') finishReason = event.reason;
   }
 
