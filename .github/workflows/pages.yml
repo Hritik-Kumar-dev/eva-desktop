@@ -30,7 +30,7 @@ jobs:
         run: |
           cp -r website site
           mkdir site/shots
-          cp apps/desktop/src/screenshots/eva1.png apps/desktop/src/screenshots/eva104.png apps/desktop/src/screenshots/eva105.png site/shots/
+          cp apps/desktop/src/screenshots/eva1.png site/shots/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

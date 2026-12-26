@@ -24,7 +24,7 @@ async function load() {
   }
   const label = `${release.tag_name}${release.prerelease ? ' (early release)' : ''}`;
   document.getElementById('version').textContent = `Latest version: ${label}`;
-  document.getElementById('release-note').textContent = `${label}. Free and open source (MIT). Linux, macOS and Windows.`;
+  document.getElementById('release-note').textContent = `${label}. Free and open source under the MIT licence.`;
 
   // Browsers do not reliably reveal the Mac's chip, so Mac users choose below.
   if (os === 'linux' || os === 'windows') {
@@ -36,3 +36,34 @@ async function load() {
 }
 
 load().catch(() => undefined);
+
+// The example task in the hero. Without scripts every line is simply visible.
+const session = document.getElementById('session');
+const steps = [...session.querySelectorAll('[data-step]')];
+const outcome = document.getElementById('outcome');
+const choices = [...session.querySelectorAll('[data-answer]')];
+const replay = document.getElementById('replay');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let timers = [];
+
+function play() {
+  timers.forEach(clearTimeout);
+  outcome.textContent = '';
+  replay.hidden = true;
+  choices.forEach((button) => (button.disabled = false));
+  // Hidden steps keep their space, so nothing on the page moves.
+  steps.forEach((step) => step.classList.toggle('waiting', !still));
+  timers = still ? [] : steps.map((step, i) => setTimeout(() => step.classList.remove('waiting'), 500 + i * 450));
+}
+
+for (const button of choices) {
+  button.addEventListener('click', () => {
+    choices.forEach((item) => (item.disabled = true));
+    outcome.textContent = button.dataset.answer === 'yes'
+      ? 'Pushed to origin. The remote branch was checked and matches.'
+      : 'Nothing was pushed. The commit is still on your computer.';
+    replay.hidden = false;
+  });
+}
+replay.addEventListener('click', play);
+play();

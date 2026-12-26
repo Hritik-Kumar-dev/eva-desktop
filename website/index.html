@@ -5,86 +5,161 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Eva — a local-first AI development agent for your desktop</title>
   <meta name="description" content="Download Eva for Linux, macOS and Windows. It reads, edits, runs and verifies code on your machine, with Claude, GPT, Gemini or a local model.">
-  <meta name="theme-color" content="#090a0c">
+  <meta name="theme-color" content="#0b0d10">
   <link rel="icon" href="icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <a class="skip" href="#download">Skip to download</a>
   <header class="bar wrap">
-    <a class="brand" href="./"><img src="icon.png" alt="" width="28" height="28">Eva</a>
+    <a class="brand" href="./"><img src="icon.png" alt="" width="24" height="24">Eva</a>
     <nav>
-      <a href="#features">Features</a>
-      <a href="#download">Download</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#download">Downloads</a>
       <a href="https://github.com/Hritik-Kumar-dev/eva-desktop">GitHub</a>
     </nav>
   </header>
 
   <main>
     <section class="hero wrap">
-      <h1>The coding agent that works <em>on your machine</em></h1>
-      <p class="lead">Eva reads, edits, runs and checks your real code, then takes the change to a pull request. Bring Claude, GPT, Gemini or a local model.</p>
+      <p class="kicker">Open source, and runs on your own computer.</p>
+      <h1>Ask for the change. Eva makes it.</h1>
+      <p class="lead">Eva reads your code, edits it, runs the tests and asks before it pushes.</p>
       <div class="actions">
         <a class="button primary" id="primary" href="#download">Download Eva</a>
-        <a class="button" href="https://github.com/Hritik-Kumar-dev/eva-desktop">View source</a>
+        <a class="plain" href="#download">Other downloads</a>
       </div>
-      <p class="note" id="release-note">Free and open source (MIT). Linux, macOS and Windows.</p>
-      <figure class="shot">
-        <img src="shots/eva1.png" alt="Eva fixing a web page: the project tree, the conversation with its tool activity, and the live diff awaiting review" width="1920" height="1200">
-      </figure>
+      <p class="small" id="release-note">Free and open source under the MIT licence.</p>
+
+      <div class="session" id="session" aria-label="Example of an Eva task">
+        <div class="session-head"><span>Example task</span><button type="button" id="replay" hidden>Replay</button></div>
+        <p class="ask">Fix the failing login test and push it.</p>
+        <ol class="steps">
+          <li data-step><b>search code</b> login</li>
+          <li data-step><b>read file</b> src/auth.ts</li>
+          <li data-step class="bad"><b>run command</b> npm test: 1 failed</li>
+          <li data-step><b>apply patch</b> src/auth.ts <span class="add">+3</span> <span class="del">−1</span></li>
+          <li data-step class="good"><b>run command</b> npm test: 42 passed</li>
+          <li data-step><b>git commit</b> fix: keep the session after refresh</li>
+        </ol>
+        <div class="approval" data-step>
+          <p><strong>Eva wants to push to GitHub.</strong> Nothing leaves your computer until you say so.</p>
+          <div class="choice">
+            <button type="button" class="button approve" data-answer="yes">Approve</button>
+            <button type="button" class="button quiet" data-answer="no">Deny</button>
+          </div>
+        </div>
+        <p class="outcome" id="outcome" role="status"></p>
+      </div>
     </section>
 
-    <section id="features" class="wrap">
-      <h2>What you get</h2>
-      <div class="grid">
-        <article><h3>Real work, checked</h3><p>Edits files, runs your tests and builds, and marks a task unverified when nothing was run to prove it.</p></article>
-        <article><h3>You stay in charge</h3><p>Choose from read-only to full access. High-impact actions ask first, and every edit shows a diff you can reject.</p></article>
-        <article><h3>Your choice of model</h3><p>Anthropic, OpenAI, Gemini, OpenRouter, Ollama or any compatible endpoint. Or drive your installed Claude Code from the same window.</p></article>
-        <article><h3>Threads and history</h3><p>Run parallel tasks in separate git worktrees, and pick up any conversation later, even after switching models.</p></article>
-        <article><h3>Voice</h3><p>Talk to it with a cloud speech API, or set up Whisper and Piper to run speech on your computer.</p></article>
-        <article><h3>Screen control <span class="tag">Linux</span></h3><p>Turn it on and Eva can look at your screen, click and type in other apps. It asks before it starts.</p></article>
-      </div>
-      <div class="pair">
-        <figure><img src="shots/eva105.png" alt="A failed build with its diagnostics shown in the conversation" loading="lazy"><figcaption>Commands and their output, in the conversation</figcaption></figure>
-        <figure><img src="shots/eva104.png" alt="Task history with verification status and an event log" loading="lazy"><figcaption>A history of every task and what was verified</figcaption></figure>
+    <section class="wrap">
+      <h2>Just say what you want.</h2>
+      <div class="bento">
+        <article class="tile wide">
+          <div class="art" aria-hidden="true"><p class="type"><b>Add dark mode</b> to the settings page and run the tests</p><div class="bars"><i></i><i></i><i></i></div></div>
+          <h3>Plain words are enough</h3>
+          <p>Describe the change. Eva finds the files, edits them and checks the result.</p>
+        </article>
+        <article class="tile tall">
+          <div class="art" aria-hidden="true"><div class="dialog"><b>Run “git push”?</b><span>This sends your commits to GitHub.</span><em>Deny</em><em class="yes">Approve</em></div></div>
+          <h3>It asks first</h3>
+          <p>High-impact actions wait for your answer, at the level of caution you choose.</p>
+        </article>
+        <article class="tile">
+          <div class="art" aria-hidden="true"><div class="diff"><s>- const retries = 0</s><u>+ const retries = 3</u></div></div>
+          <h3>Review every edit</h3>
+          <p>Each change shows as a diff you can accept or reject.</p>
+        </article>
+        <article class="tile">
+          <div class="art" aria-hidden="true"><div class="check"><span>npm test</span><b>42 passed</b></div></div>
+          <h3>It checks its work</h3>
+          <p>If nothing proved a change, the task is marked unverified.</p>
+        </article>
+        <article class="tile">
+          <div class="art" aria-hidden="true"><div class="branches"><i></i><i></i><i></i></div></div>
+          <h3>Tasks side by side</h3>
+          <p>Each thread can work in its own git worktree.</p>
+        </article>
+        <article class="tile wide">
+          <div class="art" aria-hidden="true"><div class="chips"><span>Claude</span><span>GPT</span><span>Gemini</span><span>OpenRouter</span><span>Ollama</span><span>Claude Code</span></div></div>
+          <h3>Your model, your key</h3>
+          <p>No Eva subscription. Pay your AI company directly, or run a local model.</p>
+        </article>
+        <article class="tile">
+          <div class="art" aria-hidden="true"><div class="voice"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          <h3>Talk to it</h3>
+          <p>Use cloud speech, or set up Whisper and Piper to keep it local.</p>
+        </article>
+        <article class="tile wide">
+          <div class="art" aria-hidden="true"><div class="screen"><i></i><svg viewBox="0 0 24 24"><path d="M5 3l15 8-7 2-3 7z"/></svg></div></div>
+          <h3>Uses other apps (Linux)</h3>
+          <p>With screen control on, Eva can see, click and type. It asks before it starts.</p>
+        </article>
       </div>
     </section>
 
-    <section class="wrap privacy">
-      <h2>Where your code goes</h2>
-      <p>Tools run on your computer and API keys stay in your system keychain. Eva’s account service, used only for GitHub sign-in, never receives your code or conversations. The model provider you choose does receive what the agent sends it, including file contents and, with screen control on, screenshots. Use a local model to keep all of it on your machine.</p>
+    <figure class="shot wrap">
+      <div><img src="shots/eva1.png" alt="The Eva window: project files, the conversation with each tool step, and the changed lines waiting for review" width="1920" height="1200" loading="lazy"></div>
+      <figcaption>The real app: files, the conversation and changes to review, in one window.</figcaption>
+    </figure>
+
+    <section id="privacy" class="wrap">
+      <h2>You’re in control.</h2>
+      <p class="sub">Eva is open source. Anyone can read all of its code.</p>
+      <p class="centre"><a class="button soft" href="https://github.com/Hritik-Kumar-dev/eva-desktop">Read the code</a></p>
+      <div class="three">
+        <article class="tile centre"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg><h3>Your code stays put</h3><p>Tools run on your computer. Eva’s account service handles GitHub sign-in only and never receives code.</p></article>
+        <article class="tile centre"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg><h3>Keys in your keychain</h3><p>API keys are stored by your system’s keychain, not in a project file.</p></article>
+        <article class="tile centre"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><h3>Stop it at any time</h3><p>One button stops the running task.</p></article>
+      </div>
+      <p class="fine">The model you choose does receive your messages, the files and command output Eva reads and, with screen control on, screenshots. A local model keeps those on your computer too.</p>
+    </section>
+
+    <section class="wrap">
+      <h2>How to start.</h2>
+      <ol class="start">
+        <li><div aria-hidden="true"><img src="icon.png" alt="" width="52" height="52"></div><h3>1. Install it</h3><p>Pick your system below. You also need <a href="https://git-scm.com/downloads">Git</a>.</p></li>
+        <li><div aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/></svg></div><h3>2. Connect a model</h3><p>Paste an API key, or use <a href="https://ollama.com">Ollama</a>.</p></li>
+        <li><div aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 3h8a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg></div><h3>3. Open a project</h3><p>Point Eva at a folder of code.</p></li>
+        <li><div aria-hidden="true"><span>Fix the failing test</span></div><h3>4. Ask</h3><p>Type it, or say it.</p></li>
+      </ol>
     </section>
 
     <section id="download" class="wrap">
-      <h2>Download</h2>
-      <p class="note" id="version">Installers are published on GitHub Releases.</p>
-      <div class="platforms">
-        <article data-os="linux">
-          <h3>Linux <span class="note">x64</span></h3>
-          <a class="button" data-asset="\.deb$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Debian / Ubuntu (.deb)</a>
-          <a class="button" data-asset="\.rpm$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Fedora (.rpm)</a>
-          <a class="button" data-asset="\.AppImage$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">AppImage</a>
-          <p>Install the .deb with <code>sudo apt install ./Eva_*.deb</code></p>
-        </article>
-        <article data-os="mac">
-          <h3>macOS <span class="note">11 or later</span></h3>
-          <a class="button" data-asset="aarch64\.dmg$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Apple silicon (.dmg)</a>
-          <a class="button" data-asset="x64\.dmg$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Intel (.dmg)</a>
-          <p>The app is not notarised yet. After the first blocked launch, open <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. If macOS calls it damaged, run <code>xattr -cr /Applications/Eva.app</code>.</p>
-        </article>
-        <article data-os="windows">
-          <h3>Windows <span class="note">10 / 11, x64</span></h3>
-          <a class="button" data-asset="setup\.exe$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Installer (.exe)</a>
-          <a class="button" data-asset="\.msi$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">MSI package</a>
-          <p>The installer is not code-signed yet. If SmartScreen appears, choose <strong>More info → Run anyway</strong>.</p>
-        </article>
+      <h2>Downloads</h2>
+      <p class="sub" id="version">Installers are on GitHub Releases.</p>
+      <div class="three">
+        <div class="tile platform" data-os="mac">
+          <h3>Mac</h3>
+          <p>macOS 11 or later</p>
+          <div class="files"><a class="button soft" data-asset="aarch64\.dmg$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Apple silicon (.dmg)</a><a class="button soft" data-asset="x64\.dmg$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Intel (.dmg)</a></div>
+        </div>
+        <div class="tile platform" data-os="windows">
+          <h3>Windows</h3>
+          <p>Windows 10 or 11, x64</p>
+          <div class="files"><a class="button soft" data-asset="setup\.exe$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Installer (.exe)</a><a class="button soft" data-asset="\.msi$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">MSI package</a></div>
+        </div>
+        <div class="tile platform" data-os="linux">
+          <h3>Linux</h3>
+          <p>x64</p>
+          <div class="files"><a class="button soft" data-asset="\.deb$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Debian, Ubuntu (.deb)</a><a class="button soft" data-asset="\.rpm$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">Fedora (.rpm)</a><a class="button soft" data-asset="\.AppImage$" href="https://github.com/Hritik-Kumar-dev/eva-desktop/releases">AppImage</a></div>
+        </div>
       </div>
-      <p class="note">You also need <a href="https://git-scm.com/downloads">Git</a>, and either a model API key or <a href="https://ollama.com">Ollama</a>.</p>
+      <details>
+        <summary>Setup help</summary>
+        <p><strong>Mac:</strong> the app is not notarised yet. After the first blocked launch, open System Settings, Privacy &amp; Security, then Open Anyway. If macOS says it is damaged, run <code>xattr -cr /Applications/Eva.app</code></p>
+        <p><strong>Windows:</strong> the installer is not code-signed yet. If SmartScreen appears, choose More info, then Run anyway.</p>
+        <p><strong>Linux:</strong> install the .deb with <code>sudo apt install ./Eva_*.deb</code></p>
+      </details>
     </section>
   </main>
 
   <footer class="wrap">
-    <span>Eva · MIT licensed</span>
+    <span>Eva is MIT licensed.</span>
     <a href="https://github.com/Hritik-Kumar-dev/eva-desktop/issues">Report a problem</a>
   </footer>
   <script src="main.js"></script>
