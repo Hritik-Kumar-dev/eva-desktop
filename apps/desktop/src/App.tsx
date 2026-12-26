@@ -617,10 +617,14 @@ function Toast({
   onDismiss: () => void;
   tone?: 'error' | 'notice';
 }): JSX.Element {
+  // The callback changes on every state update; depending on it would restart the
+  // timer with each event and leave the toast up for as long as a task runs.
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
   useEffect(() => {
-    const timer = window.setTimeout(onDismiss, 6500);
+    const timer = window.setTimeout(() => dismissRef.current(), 6500);
     return () => window.clearTimeout(timer);
-  }, [message, onDismiss]);
+  }, [message]);
 
   return (
     <div className={`toast ${tone}`} role="status" aria-live="polite">
