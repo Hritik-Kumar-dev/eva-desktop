@@ -210,7 +210,7 @@ export function SettingsView(): JSX.Element {
           </label>
           <div className="hint">
             {state.settings?.computerControlSupported
-              ? 'Ask by typing or by voice, for example “open my calendar”. Eva asks once per task before it starts, and again before anything it judges to send, pay or delete. Screenshots go to your model provider and are not masked, so close private windows first. Press Stop to take back control. Needs a model that reads images; external coding agents cannot use it.'
+              ? 'Ask by typing or by voice, for example “open my calendar”. Eva asks once per task before it starts, and again before anything it judges to send, pay or delete. Screenshots go to your model provider and are not masked, so close private windows first. Press Stop to take back control. Works with the built-in agent (with a model that reads images) and Claude Code.'
               : 'Available on Linux with Python 3 for now.'}
           </div>
         </div>
