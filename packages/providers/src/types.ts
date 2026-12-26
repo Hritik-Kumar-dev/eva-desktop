@@ -12,6 +12,12 @@ export interface LlmToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /**
+   * Provider continuation token that must be echoed back with the call.
+   * Gemini returns a `thoughtSignature` on functionCall parts and rejects the
+   * follow-up request when it is missing.
+   */
+  signature?: string;
 }
 
 export type LlmMessage =

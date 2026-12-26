@@ -191,6 +191,59 @@ describe('gemini adapter', () => {
       code: 'provider_misconfigured',
     });
   });
+
+  test('keeps and echoes the thought signature of a function call', async () => {
+    let sent: any;
+    const adapter = new GeminiAdapter('gemini-test', {
+      apiKey: 'AIza-not-real',
+      fetch: fakeFetch((_url, init) => {
+        sent = JSON.parse(String(init?.body));
+        return sseResponse([
+          'data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"b.ts"}},"thoughtSignature":"sig-123"}]},"finishReason":"STOP"}]}\n\n',
+        ]);
+      }),
+    });
+
+    const first = await collectStream(adapter.stream(request));
+    expect(first.toolCalls[0]).toMatchObject({ name: 'read_file', signature: 'sig-123' });
+
+    await collectStream(
+      adapter.stream({
+        ...request,
+        messages: [
+          { role: 'user', content: 'fix the bug' },
+          { role: 'assistant', content: '', toolCalls: first.toolCalls },
+          { role: 'tool', toolCallId: first.toolCalls[0]!.id, name: 'read_file', content: 'contents' },
+        ],
+      })
+    );
+
+    expect(sent.contents[1].parts[0]).toEqual({
+      functionCall: { name: 'read_file', args: { path: 'b.ts' } },
+      thoughtSignature: 'sig-123',
+    });
+  });
+
+  test('waits out a rate limit instead of failing the turn', async () => {
+    let calls = 0;
+    const adapter = new GeminiAdapter('gemini-test', {
+      apiKey: 'AIza-not-real',
+      fetch: fakeFetch(() => {
+        calls++;
+        if (calls === 1) {
+          return new Response('{"error":{"code":429,"details":[{"retryDelay":"0s"}]}}', {
+            status: 429,
+            headers: { 'retry-after': '0' },
+          });
+        }
+        return sseResponse(['data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n']);
+      }),
+    });
+
+    const result = await collectStream(adapter.stream(request));
+    expect(result.text).toBe('ok');
+    expect(calls).toBe(2);
+  });
 });
 
 describe('ollama adapter', () => {

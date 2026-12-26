@@ -15,8 +15,8 @@ import { assertOk, fetchJson, joinUrl, resolveFetch } from './http.js';
 import { parseSse } from './sse.js';
 
 type GeminiPart =
-  | { text: string }
-  | { functionCall: { name: string; args: Record<string, unknown> } }
+  | { text: string; thoughtSignature?: string }
+  | { functionCall: { name: string; args: Record<string, unknown> }; thoughtSignature?: string }
   | { functionResponse: { name: string; response: Record<string, unknown> } };
 
 function toGeminiContents(messages: LlmMessage[]): {
@@ -37,7 +37,11 @@ function toGeminiContents(messages: LlmMessage[]): {
       const parts: GeminiPart[] = [];
       if (message.content) parts.push({ text: message.content });
       for (const call of message.toolCalls ?? []) {
-        parts.push({ functionCall: { name: call.name, args: call.args } });
+        parts.push({
+          functionCall: { name: call.name, args: call.args },
+          // Gemini rejects the next request when a returned signature is dropped.
+          ...(call.signature ? { thoughtSignature: call.signature } : {}),
+        });
       }
       if (parts.length) contents.push({ role: 'model', parts });
       continue;
@@ -59,6 +63,36 @@ function toGeminiContents(messages: LlmMessage[]): {
     contents,
   };
 }
+
+/**
+ * Free-tier Gemini keys allow only a handful of requests per minute and answer
+ * with 429 plus a retry hint. Waiting that out is far better than failing a
+ * long agent turn, so a bounded retry happens before the error is surfaced.
+ */
+function retryDelayMs(response: Response, body: string, attempt: number): number {
+  const header = Number(response.headers.get('retry-after'));
+  if (Number.isFinite(header) && header >= 0) return Math.min(header * 1_000, 25_000);
+  const hinted = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+  if (hinted) return Math.min(Number(hinted[1]) * 1_000, 25_000);
+  return Math.min(2_000 * 2 ** attempt, 25_000);
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+}
+
+const MAX_RATE_LIMIT_RETRIES = 2;
 
 export class GeminiAdapter implements ProviderAdapter {
   readonly kind = 'gemini' as const;
@@ -106,15 +140,21 @@ export class GeminiAdapter implements ProviderAdapter {
     )}?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
 
     let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: request.signal,
-      });
-    } catch (error) {
-      throw EvaError.from(error);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        response = await this.fetchImpl(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: request.signal,
+        });
+      } catch (error) {
+        throw EvaError.from(error);
+      }
+      if (response.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES || request.signal?.aborted) break;
+      const detail = await response.clone().text().catch(() => '');
+      await wait(retryDelayMs(response, detail, attempt), request.signal);
+      if (request.signal?.aborted) break;
     }
     await assertOk(response, 'Gemini');
 
@@ -151,6 +191,7 @@ export class GeminiAdapter implements ProviderAdapter {
             id: `gemini_${toolCallIndex++}`,
             name: part.functionCall.name,
             args: (part.functionCall.args ?? {}) as Record<string, unknown>,
+            ...(part.thoughtSignature ? { signature: part.thoughtSignature } : {}),
           };
           yield { type: 'tool_call', call };
         }
