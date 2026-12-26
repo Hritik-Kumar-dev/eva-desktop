@@ -134,5 +134,6 @@ jobs:
             gh release create "$TAG" dist/* \
               --title "Eva $TAG" \
               --generate-notes \
+              --prerelease \
               --verify-tag
           fi
